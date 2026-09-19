@@ -1,0 +1,47 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Merriweather:ital,wght@0,300;0,400;0,700;0,900;1,300;1,400&family=JetBrains+Mono:wght@400;500&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-inter: 'Inter', sans-serif;
+  --font-merriweather: 'Merriweather', Georgia, serif;
+  --font-jetbrains: 'JetBrains Mono', monospace;
+}
+
+body {
+  font-family: var(--font-inter);
+  @apply bg-white text-zinc-900 antialiased selection:bg-zinc-900 selection:text-white transition-colors duration-200;
+}
+
+.dark body {
+  @apply bg-[#0b0b0d] text-zinc-100 selection:bg-zinc-100 selection:text-zinc-900;
+}
+
+/* Editorial typography utilities */
+.font-serif {
+  font-family: var(--font-merriweather);
+}
+
+.font-mono {
+  font-family: var(--font-jetbrains);
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  @apply bg-zinc-300 dark:bg-zinc-800 rounded-full;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-zinc-400 dark:bg-zinc-700;
+}

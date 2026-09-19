@@ -1,0 +1,443 @@
+'use client';
+
+import React, { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
+import { api } from '@/lib/api';
+import { ArticleDetail, Category, Tag, Source, ArticleFormData } from '@/types';
+import { MarkdownEditor } from './MarkdownEditor';
+import { Input, Textarea } from './ui/Input';
+import { Button } from './ui/Button';
+import {
+  Save,
+  Send,
+  Plus,
+  Trash2,
+  ExternalLink,
+  ChevronDown,
+  ChevronUp,
+  Image as ImageIcon,
+  Sparkles,
+} from 'lucide-react';
+
+interface ArticleFormProps {
+  initialArticle?: ArticleDetail;
+  isEditing?: boolean;
+}
+
+export function ArticleForm({ initialArticle, isEditing = false }: ArticleFormProps) {
+  const router = useRouter();
+
+  const [title, setTitle] = useState(initialArticle?.title || '');
+  const [slug, setSlug] = useState(initialArticle?.slug || '');
+  const [excerpt, setExcerpt] = useState(initialArticle?.excerpt || '');
+  const [contentMarkdown, setContentMarkdown] = useState(
+    initialArticle?.content_markdown || '# Introduction\n\nWrite your analysis here...\n'
+  );
+  const [heroImageUrl, setHeroImageUrl] = useState(initialArticle?.hero_image_url || '');
+  const [heroImageAlt, setHeroImageAlt] = useState(initialArticle?.hero_image_alt || '');
+  const [categoryId, setCategoryId] = useState<number | ''>(
+    initialArticle?.category?.id || ''
+  );
+  const [selectedTagIds, setSelectedTagIds] = useState<number[]>(
+    initialArticle?.tags?.map((t) => t.id) || []
+  );
+  const [sources, setSources] = useState<Source[]>(
+    initialArticle?.sources || []
+  );
+
+  const [seoTitle, setSeoTitle] = useState(initialArticle?.seo_title || '');
+  const [seoDescription, setSeoDescription] = useState(initialArticle?.seo_description || '');
+  const [canonicalUrl, setCanonicalUrl] = useState(initialArticle?.canonical_url || '');
+
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [tags, setTags] = useState<Tag[]>([]);
+  const [showSeo, setShowSeo] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+
+  useEffect(() => {
+    // Load categories and tags for selectors
+    Promise.all([api.getCategories(), api.getTags()])
+      .then(([cats, tgs]) => {
+        setCategories(cats);
+        setTags(tgs);
+      })
+      .catch((err) => console.error('Failed to load categories/tags:', err));
+  }, []);
+
+  const handleAddSource = () => {
+    setSources([
+      ...sources,
+      { title: '', publisher: '', url: 'https://', published_at: '' },
+    ]);
+  };
+
+  const handleRemoveSource = (index: number) => {
+    setSources(sources.filter((_, i) => i !== index));
+  };
+
+  const handleSourceChange = (index: number, field: string, value: string) => {
+    const updated = [...sources];
+    updated[index] = { ...updated[index], [field]: value };
+    setSources(updated);
+  };
+
+  const toggleTag = (tagId: number) => {
+    if (selectedTagIds.includes(tagId)) {
+      setSelectedTagIds(selectedTagIds.filter((id) => id !== tagId));
+    } else {
+      setSelectedTagIds([...selectedTagIds, tagId]);
+    }
+  };
+
+  const handleSubmit = async (targetStatus: 'DRAFT' | 'PUBLISHED') => {
+    if (!title.trim()) {
+      setErrorMessage('Please provide an article title.');
+      return;
+    }
+    if (!contentMarkdown.trim()) {
+      setErrorMessage('Article content cannot be empty.');
+      return;
+    }
+
+    setErrorMessage('');
+    setIsSubmitting(true);
+
+    const payload: ArticleFormData = {
+      title,
+      slug: slug.trim() || undefined,
+      excerpt: excerpt.trim() || undefined,
+      content_markdown: contentMarkdown,
+      hero_image_url: heroImageUrl.trim() || undefined,
+      hero_image_alt: heroImageAlt.trim() || undefined,
+      category_id: categoryId === '' ? null : Number(categoryId),
+      tag_ids: selectedTagIds,
+      status: targetStatus,
+      sources: sources
+        .filter((s) => s.title.trim() && s.url.trim())
+        .map((s) => ({
+          title: s.title.trim(),
+          publisher: s.publisher?.trim() || undefined,
+          url: s.url.trim(),
+          published_at: s.published_at ? new Date(s.published_at).toISOString() : undefined,
+        })),
+      seo_title: seoTitle.trim() || undefined,
+      seo_description: seoDescription.trim() || undefined,
+      canonical_url: canonicalUrl.trim() || undefined,
+    };
+
+    try {
+      if (isEditing && initialArticle) {
+        await api.admin.updateArticle(initialArticle.id, payload);
+      } else {
+        await api.admin.createArticle(payload);
+      }
+      router.push('/admin/articles');
+      router.refresh();
+    } catch (error: any) {
+      setErrorMessage(error.message || 'Failed to save article. Please check your inputs.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-8 max-w-5xl">
+      {/* Top Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-200 dark:border-zinc-800 pb-6">
+        <div>
+          <h1 className="font-serif text-2xl sm:text-3xl font-extrabold tracking-tight text-zinc-900 dark:text-zinc-100">
+            {isEditing ? 'Edit Dispatch' : 'Compose New Dispatch'}
+          </h1>
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">
+            Author and preview your long-form publication in clean Markdown.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={isSubmitting}
+            onClick={() => handleSubmit('DRAFT')}
+            className="gap-2"
+          >
+            <Save className="w-4 h-4" />
+            <span>Save Draft</span>
+          </Button>
+
+          <Button
+            type="button"
+            variant="primary"
+            disabled={isSubmitting}
+            onClick={() => handleSubmit('PUBLISHED')}
+            className="gap-2"
+          >
+            <Send className="w-4 h-4" />
+            <span>{isEditing ? 'Update & Publish' : 'Publish Dispatch'}</span>
+          </Button>
+        </div>
+      </div>
+
+      {errorMessage && (
+        <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-sm">
+          {errorMessage}
+        </div>
+      )}
+
+      {/* Main Form Fields */}
+      <div className="space-y-6">
+        {/* Title */}
+        <Input
+          label="Dispatch Title *"
+          placeholder="e.g. The Architecture of Synthetic Reasoning..."
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          required
+        />
+
+        {/* Slug and Category */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+          <Input
+            label="URL Slug (Optional)"
+            placeholder="auto-generated-from-title-if-blank"
+            value={slug}
+            onChange={(e) => setSlug(e.target.value)}
+            helperText="Leave blank to automatically slugify the title."
+          />
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-400">
+              Topic Category
+            </label>
+            <select
+              value={categoryId}
+              onChange={(e) => setCategoryId(e.target.value ? Number(e.target.value) : '')}
+              className="w-full px-3.5 py-2 rounded-lg text-sm bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-zinc-500 transition-colors"
+            >
+              <option value="">Select Category (None)</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Excerpt */}
+        <Textarea
+          label="Editorial Excerpt / Abstract"
+          placeholder="A brief summary for cards and search results..."
+          value={excerpt}
+          onChange={(e) => setExcerpt(e.target.value)}
+          rows={2}
+          helperText="If omitted, an excerpt will be generated automatically from the first paragraph."
+        />
+
+        {/* Hero Image */}
+        <div className="p-5 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/40 space-y-4">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-400">
+            <ImageIcon className="w-4 h-4 text-indigo-500" />
+            <span>Hero Image Settings</span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Input
+              label="Hero Image URL"
+              placeholder="https://images.unsplash.com/photo-..."
+              value={heroImageUrl}
+              onChange={(e) => setHeroImageUrl(e.target.value)}
+            />
+            <Input
+              label="Hero Image Alt Text"
+              placeholder="Descriptive alt text for accessibility..."
+              value={heroImageAlt}
+              onChange={(e) => setHeroImageAlt(e.target.value)}
+            />
+          </div>
+
+          {heroImageUrl && (
+            <div className="pt-2">
+              <span className="text-xs text-zinc-500 block mb-1">Image Preview:</span>
+              <div className="relative w-full sm:w-64 h-36 rounded-xl overflow-hidden border border-zinc-300 dark:border-zinc-700">
+                <img
+                  src={heroImageUrl}
+                  alt={heroImageAlt || 'Preview'}
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Markdown Content & Live Preview Editor */}
+        <div className="space-y-2">
+          <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-400">
+            Article Content (Markdown) *
+          </label>
+          <MarkdownEditor
+            value={contentMarkdown}
+            onChange={setContentMarkdown}
+            placeholder="Write your article in Markdown..."
+          />
+        </div>
+
+        {/* Tags Selector */}
+        {tags.length > 0 && (
+          <div className="space-y-2">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-400">
+              Tags
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {tags.map((tag) => {
+                const isSelected = selectedTagIds.includes(tag.id);
+                return (
+                  <button
+                    key={tag.id}
+                    type="button"
+                    onClick={() => toggleTag(tag.id)}
+                    className={`text-xs px-3 py-1 rounded-full border transition-colors ${
+                      isSelected
+                        ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 border-transparent font-semibold'
+                        : 'border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                    }`}
+                  >
+                    #{tag.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Sources and Citations Manager */}
+        <div className="p-5 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/40 space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-zinc-600 dark:text-zinc-400">
+              <ExternalLink className="w-4 h-4 text-indigo-500" />
+              <span>Primary Sources & Citations</span>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleAddSource}
+              className="gap-1 text-xs"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add Citation
+            </Button>
+          </div>
+
+          {sources.length > 0 ? (
+            <div className="space-y-3">
+              {sources.map((source, index) => (
+                <div
+                  key={index}
+                  className="p-3 rounded-xl bg-white dark:bg-[#151518] border border-zinc-200 dark:border-zinc-800 flex flex-col sm:flex-row items-center gap-3"
+                >
+                  <input
+                    type="text"
+                    placeholder="Citation Title *"
+                    value={source.title}
+                    onChange={(e) => handleSourceChange(index, 'title', e.target.value)}
+                    className="w-full sm:w-1/3 px-3 py-1.5 rounded-lg text-xs bg-transparent border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
+                    required
+                  />
+                  <input
+                    type="text"
+                    placeholder="Publisher (e.g. Nature)"
+                    value={source.publisher || ''}
+                    onChange={(e) => handleSourceChange(index, 'publisher', e.target.value)}
+                    className="w-full sm:w-1/4 px-3 py-1.5 rounded-lg text-xs bg-transparent border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
+                  />
+                  <input
+                    type="url"
+                    placeholder="Source URL (https://...)"
+                    value={source.url}
+                    onChange={(e) => handleSourceChange(index, 'url', e.target.value)}
+                    className="w-full sm:w-1/3 px-3 py-1.5 rounded-lg text-xs bg-transparent border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveSource(index)}
+                    className="text-rose-500 hover:text-rose-700 p-1 rounded-lg"
+                    title="Remove Citation"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-zinc-500 italic">
+              No citations added yet. Click 'Add Citation' to link primary research or literature.
+            </p>
+          )}
+        </div>
+
+        {/* Collapsible SEO Section */}
+        <div className="border border-zinc-200 dark:border-zinc-800 rounded-2xl overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowSeo(!showSeo)}
+            className="w-full px-5 py-4 bg-zinc-50 dark:bg-zinc-900/60 flex items-center justify-between text-xs font-bold uppercase tracking-wider text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors"
+          >
+            <span>Search Engine Optimization (SEO) & Metadata</span>
+            {showSeo ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </button>
+
+          {showSeo && (
+            <div className="p-5 space-y-4 bg-white dark:bg-[#111114]">
+              <Input
+                label="SEO Meta Title"
+                placeholder="Custom title tag (defaults to Article Title)"
+                value={seoTitle}
+                onChange={(e) => setSeoTitle(e.target.value)}
+              />
+              <Textarea
+                label="SEO Meta Description"
+                placeholder="Custom meta description for search snippets..."
+                value={seoDescription}
+                onChange={(e) => setSeoDescription(e.target.value)}
+                rows={2}
+              />
+              <Input
+                label="Canonical URL"
+                placeholder="https://journal.io/blog/..."
+                value={canonicalUrl}
+                onChange={(e) => setCanonicalUrl(e.target.value)}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Bottom Actions */}
+        <div className="flex items-center justify-end gap-3 pt-4 border-t border-zinc-200 dark:border-zinc-800">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={isSubmitting}
+            onClick={() => handleSubmit('DRAFT')}
+            className="gap-2"
+          >
+            <Save className="w-4 h-4" />
+            <span>Save Draft</span>
+          </Button>
+
+          <Button
+            type="button"
+            variant="primary"
+            disabled={isSubmitting}
+            onClick={() => handleSubmit('PUBLISHED')}
+            className="gap-2"
+          >
+            <Send className="w-4 h-4" />
+            <span>{isEditing ? 'Update & Publish' : 'Publish Dispatch'}</span>
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
