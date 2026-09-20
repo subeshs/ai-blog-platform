@@ -1,0 +1,887 @@
+'use client';
+
+import React, { useState, useEffect, useRef } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import {
+  Sparkles,
+  RefreshCw,
+  Search,
+  ExternalLink,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  FileText,
+  Sliders,
+  Globe,
+  Radio,
+  BookOpen,
+  Zap,
+  Hammer,
+  ArrowRight,
+  ShieldCheck,
+  Flame,
+  Eye,
+  Edit3,
+  Save,
+  Trash2,
+  Check,
+} from 'lucide-react';
+import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
+import { MarkdownRenderer } from '@/components/MarkdownRenderer';
+import { api } from '@/lib/api';
+import { Category } from '@/types';
+
+interface Topic {
+  id: number;
+  query_keyword: string;
+  title: string;
+  summary: string;
+  source: string;
+  source_url: string;
+  score: number;
+  category_suggestion: string;
+  discovered_at: string;
+}
+
+interface SynthesizedDraft {
+  title: string;
+  excerpt: string;
+  content_markdown: string;
+  suggested_tags: string[];
+  category_id?: number;
+  category_name?: string;
+  sources: { title: string; publisher?: string; url: string }[];
+  status: string;
+}
+
+type TonePreset = 'DEEP_DIVE' | 'EXECUTIVE' | 'TUTORIAL';
+
+const AI_SERVICE_URL = process.env.NEXT_PUBLIC_AI_SERVICE_URL || 'http://localhost:8001';
+
+const SUGGESTED_KEYWORDS = [
+  'Trending Headlines',
+  'Artificial Intelligence',
+  'Global Politics',
+  'Clean Energy',
+  'Quantum Computing',
+  'Financial Markets',
+  'Biotech & Health',
+];
+
+export default function AIStudioPage() {
+  const router = useRouter();
+
+  // State
+  const [topics, setTopics] = useState<Topic[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [selectedCategory, setSelectedCategory] = useState<string>('');
+  const [selectedTone, setSelectedTone] = useState<TonePreset>('DEEP_DIVE');
+  const [keywordQuery, setKeywordQuery] = useState<string>('');
+  const [activeKeyword, setActiveKeyword] = useState<string>('Trending Headlines');
+  const [customUrl, setCustomUrl] = useState<string>('');
+  
+  const [loadingTopics, setLoadingTopics] = useState<boolean>(true);
+  const [serviceStatus, setServiceStatus] = useState<'checking' | 'online' | 'offline'>('checking');
+  
+  // Streaming & Draft State
+  const [isGenerating, setIsGenerating] = useState<boolean>(false);
+  const [generationStage, setGenerationStage] = useState<string>('idle');
+  const [generationLogs, setGenerationLogs] = useState<{ stage: string; message: string }[]>([]);
+  const [previewDraft, setPreviewDraft] = useState<SynthesizedDraft | null>(null);
+  const [previewTab, setPreviewTab] = useState<'preview' | 'edit'>('preview');
+  const [isSavingDraft, setIsSavingDraft] = useState<boolean>(false);
+  const [savedSuccess, setSavedSuccess] = useState<boolean>(false);
+  const [completedArticle, setCompletedArticle] = useState<{ id: number; slug: string; title: string } | null>(null);
+  const [generationError, setGenerationError] = useState<string | null>(null);
+
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  // Check AI Service Health
+  const checkServiceHealth = async () => {
+    try {
+      const res = await fetch(`${AI_SERVICE_URL}/health`, { method: 'GET' });
+      if (res.ok) {
+        setServiceStatus('online');
+      } else {
+        setServiceStatus('offline');
+      }
+    } catch {
+      setServiceStatus('offline');
+    }
+  };
+
+  // Load Categories from BlogApp
+  const loadCategories = async () => {
+    try {
+      const cats = await api.getCategories();
+      setCategories(cats);
+      if (cats.length > 0) {
+        setSelectedCategory(cats[0].name);
+      }
+    } catch (err) {
+      console.error('Failed to load categories:', err);
+    }
+  };
+
+  // Fetch Topics
+  const fetchTopics = async (query: string = '') => {
+    setLoadingTopics(true);
+    try {
+      const queryParam = query && query !== 'Trending Headlines' ? `?query=${encodeURIComponent(query)}` : '';
+      const res = await fetch(`${AI_SERVICE_URL}/api/topics${queryParam}`);
+      if (res.ok) {
+        const data: Topic[] = await res.json();
+        setTopics(data);
+      } else {
+        console.error('Error fetching topics:', res.statusText);
+      }
+    } catch (err) {
+      console.error('Failed to fetch topics from AI Service:', err);
+    } finally {
+      setLoadingTopics(false);
+    }
+  };
+
+  // Trigger Manual Discovery
+  const handleDiscover = async (keyword: string) => {
+    setActiveKeyword(keyword);
+    setLoadingTopics(true);
+    try {
+      const cleanKeyword = keyword === 'Trending Headlines' ? null : keyword;
+      const res = await fetch(`${AI_SERVICE_URL}/api/discover`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: cleanKeyword }),
+      });
+      if (res.ok) {
+        const data: Topic[] = await res.json();
+        setTopics(data);
+      }
+    } catch (err) {
+      console.error('Discovery failed:', err);
+    } finally {
+      setLoadingTopics(false);
+    }
+  };
+
+  useEffect(() => {
+    checkServiceHealth();
+    loadCategories();
+    fetchTopics();
+  }, []);
+
+  // Trigger Live SSE Generation (Preview-First by default)
+  const startSynthesis = async (topicTitle: string, referenceUrls: string[] = []) => {
+    setIsGenerating(true);
+    setGenerationStage('scraping');
+    setGenerationLogs([{ stage: 'scraping', message: 'Initializing parallel ingestion pipeline...' }]);
+    setPreviewDraft(null);
+    setSavedSuccess(false);
+    setCompletedArticle(null);
+    setGenerationError(null);
+
+    abortControllerRef.current = new AbortController();
+
+    try {
+      const response = await fetch(`${AI_SERVICE_URL}/api/generate-stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          topic_title: topicTitle,
+          reference_urls: referenceUrls,
+          tone_preset: selectedTone,
+          category_name: selectedCategory || undefined,
+          auto_save: false,
+        }),
+        signal: abortControllerRef.current.signal,
+      });
+
+      if (!response.ok) {
+        throw new Error(`Service returned status ${response.status}: ${response.statusText}`);
+      }
+
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error('ReadableStream not supported by browser.');
+
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split('\n\n');
+        buffer = events.pop() || ''; // Keep incomplete trailing chunk
+
+        for (const rawEvent of events) {
+          if (!rawEvent.trim()) continue;
+
+          let eventType = 'message';
+          let eventData: any = {};
+
+          for (const line of rawEvent.split('\n')) {
+            if (line.startsWith('event: ')) {
+              eventType = line.replace('event: ', '').trim();
+            } else if (line.startsWith('data: ')) {
+              try {
+                eventData = JSON.parse(line.replace('data: ', '').trim());
+              } catch {
+                eventData = { message: line.replace('data: ', '').trim() };
+              }
+            }
+          }
+
+          setGenerationStage(eventType);
+          if (eventData.message) {
+            setGenerationLogs((prev) => [...prev, { stage: eventType, message: eventData.message }]);
+          }
+
+          if (eventType === 'preview' && eventData.draft) {
+            setPreviewDraft(eventData.draft);
+            setGenerationStage('preview');
+          } else if (eventType === 'completed' && eventData.article_id) {
+            setCompletedArticle({
+              id: eventData.article_id,
+              slug: eventData.slug || '',
+              title: eventData.title || topicTitle,
+            });
+            setSavedSuccess(true);
+            setGenerationStage('completed');
+          } else if (eventType === 'error') {
+            setGenerationError(eventData.message || 'An error occurred during synthesis.');
+          }
+        }
+      }
+    } catch (err: any) {
+      if (err.name !== 'AbortError') {
+        setGenerationError(err.message || 'Connection failed.');
+      }
+    }
+  };
+
+  // Save Reviewed Draft to Database
+  const handleSaveDraft = async () => {
+    if (!previewDraft) return;
+    setIsSavingDraft(true);
+    setGenerationError(null);
+
+    try {
+      const res = await fetch(`${AI_SERVICE_URL}/api/save-draft`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: previewDraft.title,
+          excerpt: previewDraft.excerpt,
+          content_markdown: previewDraft.content_markdown,
+          category_id: previewDraft.category_id,
+          sources: previewDraft.sources,
+          status: 'AI_DRAFT',
+        }),
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || `Failed to save draft (${res.status})`);
+      }
+
+      const saved = await res.json();
+      setCompletedArticle({
+        id: saved.id,
+        slug: saved.slug,
+        title: saved.title,
+      });
+      setSavedSuccess(true);
+    } catch (err: any) {
+      setGenerationError(err.message || 'Failed to save draft.');
+    } finally {
+      setIsSavingDraft(false);
+    }
+  };
+
+  const getScoreColor = (score: number) => {
+    if (score >= 85) return 'text-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800';
+    if (score >= 70) return 'text-indigo-600 bg-indigo-50 dark:bg-indigo-950/50 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800';
+    return 'text-zinc-600 bg-zinc-100 dark:bg-zinc-800 dark:text-zinc-400 border-zinc-200 dark:border-zinc-700';
+  };
+
+  return (
+    <div className="space-y-8 pb-12">
+      {/* Studio Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-zinc-200 dark:border-zinc-800 pb-6">
+        <div>
+          <div className="flex items-center gap-2.5 mb-1.5">
+            <div className="p-1.5 rounded-lg bg-purple-600 text-white shadow-xs">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <h1 className="font-serif text-2xl sm:text-3xl font-extrabold tracking-tight text-zinc-900 dark:text-zinc-100">
+              AI Editorial Web Studio
+            </h1>
+          </div>
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">
+            Autonomous multi-domain trend ingestion, two-tier model synthesis, and human-in-the-loop review.
+          </p>
+        </div>
+
+        {/* Service Status Badge & Quick Refresh */}
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 text-xs">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                serviceStatus === 'online'
+                  ? 'bg-emerald-500 animate-pulse'
+                  : serviceStatus === 'offline'
+                  ? 'bg-rose-500'
+                  : 'bg-amber-500'
+              }`}
+            />
+            <span className="font-mono text-zinc-600 dark:text-zinc-400">
+              AI Engine: <strong className="text-zinc-900 dark:text-zinc-200 uppercase">{serviceStatus}</strong>
+            </span>
+          </div>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => handleDiscover(activeKeyword)}
+            disabled={loadingTopics}
+            className="gap-1.5"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingTopics ? 'animate-spin' : ''}`} />
+            <span>Refresh Feeds</span>
+          </Button>
+        </div>
+      </div>
+
+      {/* Control Bar: Keyword Search, Category, and Tone Presets */}
+      <div className="p-5 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-xs space-y-4">
+        {/* Dynamic Keyword Bar */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+          <div className="relative flex-1">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
+            <input
+              type="text"
+              value={keywordQuery}
+              onChange={(e) => setKeywordQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && keywordQuery.trim()) {
+                  handleDiscover(keywordQuery.trim());
+                }
+              }}
+              placeholder="Search any domain or trending topic (e.g. US Politics, Clean Energy, LLM Inference, Global Trade)..."
+              className="w-full pl-10 pr-4 py-2.5 rounded-xl text-sm bg-zinc-50 dark:bg-zinc-900/80 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-purple-500 transition-colors"
+            />
+          </div>
+          <Button
+            onClick={() => handleDiscover(keywordQuery.trim() || 'Trending Headlines')}
+            disabled={loadingTopics}
+            className="bg-purple-600 hover:bg-purple-700 text-white gap-2 font-medium"
+          >
+            <Globe className="w-4 h-4" />
+            <span>Discover Headlines</span>
+          </Button>
+        </div>
+
+        {/* Quick Keyword Pills */}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mr-1">Trending:</span>
+          {SUGGESTED_KEYWORDS.map((kw) => (
+            <button
+              key={kw}
+              onClick={() => {
+                setKeywordQuery(kw === 'Trending Headlines' ? '' : kw);
+                handleDiscover(kw);
+              }}
+              className={`text-xs px-2.5 py-1 rounded-lg font-medium transition-colors ${
+                activeKeyword === kw
+                  ? 'bg-purple-100 text-purple-800 dark:bg-purple-950/70 dark:text-purple-300 font-semibold shadow-2xs'
+                  : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-900 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+              }`}
+            >
+              {kw}
+            </button>
+          ))}
+        </div>
+
+        {/* Tone Presets & Category Dropdown */}
+        <div className="pt-4 border-t border-zinc-200 dark:border-zinc-800/80 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          {/* Tone Presets */}
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Editorial Tone:</span>
+            <div className="flex items-center gap-1 bg-zinc-100 dark:bg-zinc-900 p-1 rounded-xl">
+              {[
+                { id: 'DEEP_DIVE', label: 'Deep Dive', icon: BookOpen, desc: 'Rigorous Architecture & Data' },
+                { id: 'EXECUTIVE', label: 'Executive', icon: Zap, desc: 'High-Level Strategic Briefing' },
+                { id: 'TUTORIAL', label: 'Tutorial', icon: Hammer, desc: 'Hands-On Step-by-Step Guide' },
+              ].map((tone) => {
+                const Icon = tone.icon;
+                const isSelected = selectedTone === tone.id;
+                return (
+                  <button
+                    key={tone.id}
+                    onClick={() => setSelectedTone(tone.id as TonePreset)}
+                    title={tone.desc}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                      isSelected
+                        ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-xs font-semibold'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{tone.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Category Dropdown */}
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Target Category:</span>
+            <select
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value)}
+              className="px-3 py-1.5 rounded-xl text-xs bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-purple-500"
+            >
+              {categories.map((cat) => (
+                <option key={cat.id} value={cat.name}>
+                  {cat.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      {/* Direct URL Synthesis Bar */}
+      <div className="p-4 rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-700/80 bg-zinc-50/50 dark:bg-zinc-900/30 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+        <div className="flex items-center gap-2 text-xs font-semibold text-zinc-600 dark:text-zinc-400 whitespace-nowrap">
+          <Radio className="w-4 h-4 text-purple-500" />
+          <span>Synthesize Specific URL:</span>
+        </div>
+        <input
+          type="url"
+          value={customUrl}
+          onChange={(e) => setCustomUrl(e.target.value)}
+          placeholder="Paste arXiv link, technical paper, or blog URL (e.g. https://arxiv.org/abs/2501.12345)..."
+          className="flex-1 px-3 py-2 rounded-xl text-xs bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-purple-500"
+        />
+        <Button
+          size="sm"
+          onClick={() => {
+            if (customUrl.trim()) {
+              startSynthesis(customUrl.trim(), [customUrl.trim()]);
+            }
+          }}
+          disabled={!customUrl.trim() || isGenerating}
+          className="gap-1.5 bg-zinc-900 dark:bg-white text-white dark:text-zinc-900"
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          <span>Synthesize URL</span>
+        </Button>
+      </div>
+
+      {/* Topic Grid */}
+      <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="font-serif text-lg font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
+              <Flame className="w-5 h-5 text-amber-500" />
+              <span>Curated Topic Feed ({topics.length})</span>
+            </h2>
+            <p className="text-xs text-zinc-500">
+              Ranked on authority, novelty, and substance. Sub-100ms SQLite cached with 6h TTL.
+            </p>
+          </div>
+        </div>
+
+        {loadingTopics ? (
+          <div className="p-16 text-center space-y-3 border border-zinc-200 dark:border-zinc-800 rounded-2xl bg-white dark:bg-[#111114]">
+            <Loader2 className="w-8 h-8 animate-spin text-purple-600 mx-auto" />
+            <p className="text-sm text-zinc-500">Querying live frontier news and scoring candidates...</p>
+          </div>
+        ) : topics.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {topics.map((topic) => (
+              <div
+                key={topic.id}
+                className="group border border-zinc-200 dark:border-zinc-800/80 rounded-2xl bg-white dark:bg-[#111114] p-5 hover:border-purple-300 dark:hover:border-purple-800 transition-all flex flex-col justify-between space-y-4 shadow-2xs hover:shadow-xs"
+              >
+                <div className="space-y-2.5">
+                  {/* Card Badges */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`text-xs px-2.5 py-0.5 rounded-full font-mono font-bold border ${getScoreColor(
+                          topic.score
+                        )}`}
+                      >
+                        {topic.score} PTS
+                      </span>
+                      <Badge variant="outline" size="sm" className="font-mono text-[11px]">
+                        {topic.source}
+                      </Badge>
+                      <Badge variant="secondary" size="sm" className="text-[11px]">
+                        {topic.category_suggestion}
+                      </Badge>
+                    </div>
+
+                    <a
+                      href={topic.source_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="View original source"
+                      className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 transition-colors"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                    </a>
+                  </div>
+
+                  {/* Title */}
+                  <h3 className="font-serif font-bold text-base text-zinc-900 dark:text-zinc-100 group-hover:text-purple-600 dark:group-hover:text-purple-400 transition-colors line-clamp-2">
+                    {topic.title}
+                  </h3>
+
+                  {/* Summary */}
+                  <p className="text-xs text-zinc-600 dark:text-zinc-400 line-clamp-3 leading-relaxed">
+                    {topic.summary}
+                  </p>
+                </div>
+
+                {/* Bottom Action */}
+                <div className="pt-3 border-t border-zinc-100 dark:border-zinc-900 flex items-center justify-between">
+                  <span className="text-[11px] font-mono text-zinc-400">
+                    Discovered: {new Date(topic.discovered_at).toLocaleDateString()}
+                  </span>
+
+                  <Button
+                    size="sm"
+                    onClick={() => startSynthesis(topic.title, [topic.source_url])}
+                    disabled={isGenerating}
+                    className="bg-purple-50 hover:bg-purple-100 text-purple-700 dark:bg-purple-950/40 dark:hover:bg-purple-900/60 dark:text-purple-300 border border-purple-200 dark:border-purple-800 gap-1.5 font-semibold text-xs"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
+                    <span>Synthesize Article</span>
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="p-16 text-center border border-zinc-200 dark:border-zinc-800 rounded-2xl bg-white dark:bg-[#111114] space-y-3">
+            <p className="text-sm text-zinc-500">No topics found for this keyword.</p>
+            <Button size="sm" variant="outline" onClick={() => handleDiscover('Trending Headlines')}>
+              Reset to Trending Headlines
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {/* Live SSE Progress & Draft Preview Modal */}
+      {isGenerating && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
+          {!previewDraft ? (
+            /* 1. Progress Stepper Modal (While Scraping / Extracting / Synthesizing) */
+            <div className="w-full max-w-xl rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-6 shadow-2xl space-y-6">
+              <div className="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 pb-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 rounded-xl bg-purple-600 text-white shadow-xs">
+                    <Sparkles className="w-5 h-5 animate-spin" />
+                  </div>
+                  <div>
+                    <h3 className="font-serif font-bold text-lg text-zinc-900 dark:text-zinc-100">
+                      Live Synthesis Pipeline
+                    </h3>
+                    <p className="text-xs text-zinc-500 font-mono">Server-Sent Events (SSE) Stream Active</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Stepper Steps */}
+              <div className="space-y-3">
+                {[
+                  { stage: 'scraping', label: 'Scraping reference sources (httpx + BS4)' },
+                  { stage: 'extracting', label: 'Extracting verified facts & metrics (Tier 1)' },
+                  { stage: 'synthesizing', label: 'Synthesizing technical essay & code (Tier 2)' },
+                  { stage: 'preview', label: 'Preparing interactive draft preview' },
+                ].map((step) => {
+                  const stagesOrder = ['scraping', 'extracting', 'synthesizing', 'preview'];
+                  const currentIdx = stagesOrder.indexOf(generationStage);
+                  const stepIdx = stagesOrder.indexOf(step.stage);
+
+                  const isDone = currentIdx > stepIdx || generationStage === 'preview';
+                  const isCurrent = currentIdx === stepIdx && generationStage !== 'preview';
+
+                  return (
+                    <div
+                      key={step.stage}
+                      className={`flex items-center gap-3 p-3 rounded-xl border transition-colors ${
+                        isDone
+                          ? 'border-emerald-200 bg-emerald-50/50 dark:border-emerald-900/50 dark:bg-emerald-950/20'
+                          : isCurrent
+                          ? 'border-purple-300 bg-purple-50/50 dark:border-purple-800 dark:bg-purple-950/20'
+                          : 'border-zinc-100 dark:border-zinc-800/60 opacity-40'
+                      }`}
+                    >
+                      {isDone ? (
+                        <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />
+                      ) : isCurrent ? (
+                        <Loader2 className="w-5 h-5 text-purple-600 animate-spin flex-shrink-0" />
+                      ) : (
+                        <div className="w-5 h-5 rounded-full border-2 border-zinc-300 dark:border-zinc-700 flex-shrink-0" />
+                      )}
+                      <span className="text-xs font-medium text-zinc-900 dark:text-zinc-100">
+                        {step.label}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Live Logs Terminal */}
+              <div className="p-3 rounded-xl bg-zinc-950 text-zinc-300 font-mono text-xs max-h-36 overflow-y-auto space-y-1">
+                {generationLogs.map((log, i) => (
+                  <div key={i} className="flex items-start gap-2">
+                    <span className="text-purple-400 font-bold">&gt;</span>
+                    <span>{log.message}</span>
+                  </div>
+                ))}
+                {generationError && (
+                  <div className="flex items-start gap-2 text-rose-400">
+                    <AlertCircle className="w-3.5 h-3.5 mt-0.5" />
+                    <span>{generationError}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Actions */}
+              <div className="flex items-center justify-between pt-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    if (abortControllerRef.current) abortControllerRef.current.abort();
+                    setIsGenerating(false);
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          ) : (
+            /* 2. Interactive Draft Preview & Review Panel */
+            <div className="w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-2xl overflow-hidden">
+              {/* Modal Header */}
+              <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/50">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 rounded-xl bg-purple-600 text-white shadow-xs">
+                    <Sparkles className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-serif font-bold text-lg text-zinc-900 dark:text-zinc-100">
+                        AI Draft Preview & Review
+                      </h3>
+                      <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-purple-100 text-purple-800 dark:bg-purple-950/70 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
+                        AI_DRAFT
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-500">
+                      Review and adjust the generated article before saving to your database.
+                    </p>
+                  </div>
+                </div>
+
+                {/* View Tabs */}
+                <div className="flex items-center gap-1 bg-zinc-200/70 dark:bg-zinc-800 p-1 rounded-xl">
+                  <button
+                    onClick={() => setPreviewTab('preview')}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
+                      previewTab === 'preview'
+                        ? 'bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-2xs'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Formatted Preview</span>
+                  </button>
+                  <button
+                    onClick={() => setPreviewTab('edit')}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
+                      previewTab === 'edit'
+                        ? 'bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-2xs'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>Edit Markdown</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Modal Body (Scrollable) */}
+              <div className="flex-1 overflow-y-auto p-6 space-y-5">
+                {/* Title Input */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">
+                    Article Title
+                  </label>
+                  <input
+                    type="text"
+                    value={previewDraft.title}
+                    onChange={(e) => setPreviewDraft({ ...previewDraft, title: e.target.value })}
+                    className="w-full px-4 py-2 rounded-xl text-base font-serif font-bold bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  />
+                </div>
+
+                {/* Excerpt Input */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">
+                    Excerpt (Teaser Summary)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={previewDraft.excerpt}
+                    onChange={(e) => setPreviewDraft({ ...previewDraft, excerpt: e.target.value })}
+                    className="w-full px-4 py-2 rounded-xl text-sm bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  />
+                </div>
+
+                {/* Content View: Formatted Preview vs Raw Edit */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">
+                      Article Content
+                    </label>
+                    <span className="text-[11px] text-zinc-400 font-mono">
+                      {previewDraft.content_markdown.split(/\s+/).filter(Boolean).length} words
+                    </span>
+                  </div>
+
+                  {previewTab === 'preview' ? (
+                    <div className="p-6 border border-zinc-200 dark:border-zinc-800 rounded-xl bg-zinc-50/40 dark:bg-zinc-900/20 max-h-[380px] overflow-y-auto">
+                      <MarkdownRenderer content={previewDraft.content_markdown} />
+                    </div>
+                  ) : (
+                    <textarea
+                      rows={14}
+                      value={previewDraft.content_markdown}
+                      onChange={(e) => setPreviewDraft({ ...previewDraft, content_markdown: e.target.value })}
+                      className="w-full p-4 rounded-xl font-mono text-xs leading-relaxed bg-[#141417] text-zinc-100 border border-zinc-800 focus:outline-none focus:ring-2 focus:ring-purple-500 max-h-[380px] overflow-y-auto"
+                    />
+                  )}
+                </div>
+
+                {/* Tags & Sources Summary */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-zinc-200 dark:border-zinc-800/80">
+                  {/* Tags */}
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">
+                      Suggested Tags:
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {previewDraft.suggested_tags?.map((tag, idx) => (
+                        <span
+                          key={idx}
+                          className="px-2 py-0.5 text-xs rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-medium"
+                        >
+                          #{tag}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Sources */}
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">
+                      Reference Sources:
+                    </span>
+                    <div className="space-y-1">
+                      {previewDraft.sources?.map((src, idx) => (
+                        <a
+                          key={idx}
+                          href={src.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-1.5 text-xs text-indigo-600 dark:text-indigo-400 hover:underline truncate"
+                        >
+                          <ExternalLink className="w-3 h-3 flex-shrink-0" />
+                          <span className="truncate">{src.title || src.url}</span>
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Error Banner */}
+                {generationError && (
+                  <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 flex items-center gap-2.5 text-rose-700 dark:text-rose-300 text-xs">
+                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                    <span>{generationError}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Modal Footer Actions */}
+              <div className="flex items-center justify-between px-6 py-4 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/50">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    if (abortControllerRef.current) abortControllerRef.current.abort();
+                    setIsGenerating(false);
+                    setPreviewDraft(null);
+                  }}
+                  className="text-zinc-500 hover:text-rose-600 dark:hover:text-rose-400 gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Discard Draft</span>
+                </Button>
+
+                <div className="flex items-center gap-3">
+                  {!savedSuccess ? (
+                    <Button
+                      onClick={handleSaveDraft}
+                      disabled={isSavingDraft}
+                      className="bg-purple-600 hover:bg-purple-700 text-white gap-2 font-semibold shadow-md"
+                    >
+                      {isSavingDraft ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Saving Draft...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Save className="w-4 h-4" />
+                          <span>Save as AI Draft</span>
+                        </>
+                      )}
+                    </Button>
+                  ) : (
+                    <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400 font-semibold">
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Saved to Database!</span>
+                      </div>
+                      {completedArticle && (
+                        <Link href={`/admin/articles/${completedArticle.id}/edit`}>
+                          <Button className="bg-emerald-600 hover:bg-emerald-700 text-white gap-2 font-semibold shadow-md">
+                            <span>Open in Full Editor</span>
+                            <ArrowRight className="w-4 h-4" />
+                          </Button>
+                        </Link>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+

@@ -1,4 +1,4 @@
-export type ArticleStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+export type ArticleStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED' | 'AI_DRAFT';
 
 export interface User {
   id: number;
@@ -92,6 +92,7 @@ export interface AdminStats {
   total_articles: number;
   published_articles: number;
   draft_articles: number;
+  ai_draft_articles?: number;
   archived_articles: number;
   total_categories: number;
   total_tags: number;

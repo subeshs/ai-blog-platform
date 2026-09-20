@@ -1,0 +1,58 @@
+import logging
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.config import settings
+from app.database import init_db
+from app.routers.agent import router as agent_router
+from app.logger import setup_logging
+
+setup_logging()
+logger = logging.getLogger("blog_ai_service.main")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logger.info("Initializing BlogAI-Service database...")
+    init_db()
+    logger.info("BlogAI-Service initialized on port %d", settings.PORT)
+    yield
+    logger.info("BlogAI-Service shutting down.")
+
+
+app = FastAPI(
+    title="BlogAI-Service",
+    description="Decoupled AI microservice for multi-source ingestion and publication synthesis",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+# CORS middleware to allow BlogApp frontend access
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins_list or ["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(agent_router)
+
+
+@app.get("/health")
+def health_check():
+    return {
+        "status": "healthy",
+        "service": "BlogAI-Service",
+        "port": settings.PORT,
+        "ai_base_url": settings.AI_BASE_URL,
+        "tier1_model": settings.TIER1_MODEL,
+        "tier2_model": settings.TIER2_MODEL,
+        "simulation_mode": not bool(settings.AI_API_KEY),
+    }
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("app.main:app", host=settings.HOST, port=settings.PORT, reload=True)

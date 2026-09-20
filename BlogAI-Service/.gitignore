@@ -1,0 +1,15 @@
+# Environments
+.env
+.env.local
+
+# Logs
+logs/
+*.log
+
+# Databases & Caches
+agent.db
+*.db
+.pytest_cache/
+__pycache__/
+*.py[cod]
+*$py.class

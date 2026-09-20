@@ -1,0 +1,9 @@
+{
+  "venvPath": "BlogApp/backend",
+  "venv": ".venv",
+  "extraPaths": [
+    "BlogApp/backend",
+    "BlogAI-Service",
+    "BlogApp/backend/.venv/Lib/site-packages"
+  ]
+}

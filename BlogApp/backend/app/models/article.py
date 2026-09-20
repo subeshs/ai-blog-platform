@@ -18,6 +18,7 @@ class ArticleStatus(str, enum.Enum):
     DRAFT = "DRAFT"
     PUBLISHED = "PUBLISHED"
     ARCHIVED = "ARCHIVED"
+    AI_DRAFT = "AI_DRAFT"
 
 
 # Association table for Article and Tag

@@ -41,6 +41,7 @@ def get_admin_stats(db: Session = Depends(get_db)):
     total_articles = db.query(func.count(Article.id)).scalar() or 0
     published_count = db.query(func.count(Article.id)).filter(Article.status == ArticleStatus.PUBLISHED).scalar() or 0
     draft_count = db.query(func.count(Article.id)).filter(Article.status == ArticleStatus.DRAFT).scalar() or 0
+    ai_draft_count = db.query(func.count(Article.id)).filter(Article.status == ArticleStatus.AI_DRAFT).scalar() or 0
     archived_count = db.query(func.count(Article.id)).filter(Article.status == ArticleStatus.ARCHIVED).scalar() or 0
     categories_count = db.query(func.count(Category.id)).scalar() or 0
     tags_count = db.query(func.count(Tag.id)).scalar() or 0
@@ -50,6 +51,7 @@ def get_admin_stats(db: Session = Depends(get_db)):
         "total_articles": total_articles,
         "published_articles": published_count,
         "draft_articles": draft_count,
+        "ai_draft_articles": ai_draft_count,
         "archived_articles": archived_count,
         "total_categories": categories_count,
         "total_tags": tags_count,

@@ -1,0 +1,30 @@
+# Root gitignore for Blog repository
+
+# Environment & Secrets
+.env
+.env.*
+.env.local
+*.pem
+*.key
+*.cert
+*.secret
+
+# Scan outputs & temporary files
+scan_results.json
+*.tsbuildinfo
+
+# IDE & Editor
+.vscode/
+.idea/
+
+# Databases & Caches
+*.db
+*.sqlite
+*.sqlite3
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node
+node_modules/
+.next/

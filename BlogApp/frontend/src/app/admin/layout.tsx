@@ -13,6 +13,7 @@ import {
   LogOut,
   User as UserIcon,
   Users,
+  Sparkles,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { api } from '@/lib/api';
@@ -62,6 +63,7 @@ export default function AdminLayout({
   const navigation = [
     { name: 'Dashboard', href: '/admin', icon: LayoutDashboard, exact: true },
     { name: 'Articles', href: '/admin/articles', icon: FileText, exact: false },
+    { name: 'AI Studio', href: '/admin/ai', icon: Sparkles, exact: true },
     { name: 'New Dispatch', href: '/admin/articles/new', icon: PlusCircle, exact: true },
     { name: 'Categories & Tags', href: '/admin/categories', icon: FolderTree, exact: true },
     { name: 'Users & Staff', href: '/admin/users', icon: Users, exact: true },

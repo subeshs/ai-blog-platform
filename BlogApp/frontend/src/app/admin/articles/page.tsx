@@ -17,6 +17,7 @@ import {
   Archive,
   ExternalLink,
   Eye,
+  Sparkles,
 } from 'lucide-react';
 
 export default function AdminArticlesPage() {
@@ -126,20 +127,21 @@ export default function AdminArticlesPage() {
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
         {/* Status Tabs */}
         <div className="flex items-center space-x-1 bg-zinc-100 dark:bg-zinc-900 p-1 rounded-xl">
-          {['ALL', 'PUBLISHED', 'DRAFT', 'ARCHIVED'].map((status) => (
+          {['ALL', 'PUBLISHED', 'DRAFT', 'AI_DRAFT', 'ARCHIVED'].map((status) => (
             <button
               key={status}
               onClick={() => {
                 setSelectedStatus(status);
                 setCurrentPage(1);
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider transition-colors ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider transition-colors flex items-center gap-1.5 ${
                 selectedStatus === status
                   ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-xs'
                   : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
               }`}
             >
-              {status}
+              {status === 'AI_DRAFT' && <Sparkles className="w-3 h-3 text-purple-500" />}
+              <span>{status === 'AI_DRAFT' ? 'AI Drafts' : status}</span>
             </button>
           ))}
         </div>
@@ -196,9 +198,19 @@ export default function AdminArticlesPage() {
                       {article.category?.name || '—'}
                     </td>
                     <td className="px-6 py-4">
-                      <Badge variant={statusBadgeVariant(article.status)} size="sm">
-                        {article.status}
-                      </Badge>
+                      {article.status === 'AI_DRAFT' ? (
+                        <Badge
+                          className="bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-800 gap-1 font-semibold"
+                          size="sm"
+                        >
+                          <Sparkles className="w-3 h-3 text-purple-600 dark:text-purple-400" />
+                          <span>AI DRAFT</span>
+                        </Badge>
+                      ) : (
+                        <Badge variant={statusBadgeVariant(article.status)} size="sm">
+                          {article.status}
+                        </Badge>
+                      )}
                     </td>
                     <td className="px-6 py-4 text-xs font-mono text-zinc-500 whitespace-nowrap">
                       {formatDate(article.published_at || article.created_at)}
