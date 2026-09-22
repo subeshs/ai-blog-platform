@@ -338,6 +338,49 @@ Structured JSON record per LLM call containing exact token breakdown and trimmed
 
 ---
 
+## ⏰ Autonomous Scheduled Jobs & CLI Execution (Phase 3)
+
+BlogAI-Service features a **$0 extra hosting cost** in-process scheduler and modular background jobs that can be executed autonomously or on-demand via the CLI.
+
+### 1. In-Process Scheduler
+- Embedded via `APScheduler` directly in the FastAPI event loop—requires no separate cron daemon or paid cloud add-on.
+- Completely controlled via the `/admin/ai` studio UI:
+  - **ON/OFF Switch**: Toggle background discovery anytime.
+  - **Configurable Frequency**: 30m, 1h, 3h, 6h, 12h, 24h.
+  - **Database Keywords Watchlist**: Tracked topics saved in `agent.db`.
+  - **Run Now**: Trigger an immediate out-of-band execution.
+
+### 2. Standalone Modular Jobs (`jobs/`)
+All jobs can be executed directly from your terminal or scheduled by any cron runner:
+
+```bash
+# Universal runner (lists all available jobs)
+python -m jobs.runner --help
+
+# Run Topic Discovery across target keywords
+python -m jobs.runner discover_topics --query "Clean Energy" --limit 5
+
+# Research a specific topic and extract structured facts
+python -m jobs.runner research_topic --topic "Quantum Error Mitigation" --urls "https://..."
+
+# Run full 2-tier synthesis and save AI_DRAFT to BlogApp with Telegram alert
+python -m jobs.runner generate_article --topic "Future of Fusion" --tone DEEP_DIVE
+```
+
+### 3. Telegram Bot Notifications (Outbound)
+Configure automated alerts in `.env`:
+```env
+TELEGRAM_BOT_TOKEN=123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ
+TELEGRAM_CHAT_ID=-1001234567890
+NOTIFY_ON_DISCOVERY=true
+NOTIFY_ON_DRAFT=true
+```
+- **Discovery Alert**: Sent when scheduled discovery identifies high-scoring topics ($\ge 85$).
+- **Draft Alert**: Sent when a new article draft is synthesized, with excerpt, reading time, and direct review link.
+- *Graceful degradation*: If Telegram keys are omitted, jobs log events without errors.
+
+---
+
 ## 🧪 Testing & Verification
 
 ### Run Unit Tests
@@ -345,7 +388,7 @@ Structured JSON record per LLM call containing exact token breakdown and trimmed
 cd d:\project\Blog\BlogAI-Service
 & "..\BlogApp\backend\.venv\Scripts\python.exe" -m pytest tests
 ```
-*Expected: 16 passed in ~2.8s.*
+*Expected: 23 passed in ~3.7s (including scheduler, jobs, and notification tests).*
 
 ### Run Live LLM Verification Script
 ```bash

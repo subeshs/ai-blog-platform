@@ -1,5 +1,5 @@
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker, declarative_base
+from sqlalchemy.orm import sessionmaker, DeclarativeBase
 from app.config import settings
 
 engine = create_engine(
@@ -8,7 +8,10 @@ engine = create_engine(
 )
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-Base = declarative_base()
+
+
+class Base(DeclarativeBase):
+    pass
 
 
 def get_db():
@@ -20,5 +23,6 @@ def get_db():
 
 
 def init_db():
-    from app.models.topic import CachedTopic  # Ensure models are imported
+    from app.models.topic import CachedTopic
+    from app.models.scheduler import SchedulerConfig
     Base.metadata.create_all(bind=engine)

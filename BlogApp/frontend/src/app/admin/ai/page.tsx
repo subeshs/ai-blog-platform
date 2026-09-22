@@ -26,6 +26,11 @@ import {
   Save,
   Trash2,
   Check,
+  Clock,
+  Plus,
+  X,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -96,7 +101,144 @@ export default function AIStudioPage() {
   const [completedArticle, setCompletedArticle] = useState<{ id: number; slug: string; title: string } | null>(null);
   const [generationError, setGenerationError] = useState<string | null>(null);
 
+  // Scheduler State
+  const [schedulerConfig, setSchedulerConfig] = useState<{
+    is_enabled: boolean;
+    interval_minutes: number;
+    keywords: string[];
+    last_run_at: string | null;
+    next_run_at: string | null;
+    last_status: string;
+    last_error?: string | null;
+  }>({
+    is_enabled: false,
+    interval_minutes: 360,
+    keywords: ['trending', 'Artificial Intelligence', 'Clean Energy', 'Quantum Computing'],
+    last_run_at: null,
+    next_run_at: null,
+    last_status: 'IDLE',
+  });
+  const [isTogglingScheduler, setIsTogglingScheduler] = useState<boolean>(false);
+  const [isTriggeringScheduler, setIsTriggeringScheduler] = useState<boolean>(false);
+  const [newKeywordInput, setNewKeywordInput] = useState<string>('');
+  const [showAddKeyword, setShowAddKeyword] = useState<boolean>(false);
+  const [showSchedulerDetails, setShowSchedulerDetails] = useState<boolean>(false);
+
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  // Fetch Scheduler Config
+  const fetchSchedulerConfig = async () => {
+    try {
+      const res = await fetch(`${AI_SERVICE_URL}/api/scheduler/config`);
+      if (res.ok) {
+        const data = await res.json();
+        setSchedulerConfig(data);
+        return data;
+      }
+    } catch (err) {
+      console.error('Failed to load scheduler config:', err);
+    }
+    return null;
+  };
+
+  // Toggle Scheduler ON/OFF
+  const handleToggleScheduler = async () => {
+    setIsTogglingScheduler(true);
+    try {
+      const nextState = !schedulerConfig.is_enabled;
+      const res = await fetch(`${AI_SERVICE_URL}/api/scheduler/toggle`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_enabled: nextState }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setSchedulerConfig(data);
+      }
+    } catch (err) {
+      console.error('Failed to toggle scheduler:', err);
+    } finally {
+      setIsTogglingScheduler(false);
+    }
+  };
+
+  // Update Scheduler Interval
+  const handleUpdateInterval = async (minutes: number) => {
+    try {
+      const res = await fetch(`${AI_SERVICE_URL}/api/scheduler/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ interval_minutes: minutes }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setSchedulerConfig(data);
+      }
+    } catch (err) {
+      console.error('Failed to update scheduler interval:', err);
+    }
+  };
+
+  // Add Keyword to Scheduler
+  const handleAddSchedulerKeyword = async (kw: string) => {
+    const trimmed = kw.trim();
+    if (!trimmed || schedulerConfig.keywords.includes(trimmed)) return;
+    const updated = [...schedulerConfig.keywords, trimmed];
+    try {
+      const res = await fetch(`${AI_SERVICE_URL}/api/scheduler/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keywords: updated }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setSchedulerConfig(data);
+        setNewKeywordInput('');
+        setShowAddKeyword(false);
+      }
+    } catch (err) {
+      console.error('Failed to add keyword:', err);
+    }
+  };
+
+  // Remove Keyword from Scheduler
+  const handleRemoveSchedulerKeyword = async (kw: string) => {
+    const updated = schedulerConfig.keywords.filter((k) => k !== kw);
+    if (updated.length === 0) return;
+    try {
+      const res = await fetch(`${AI_SERVICE_URL}/api/scheduler/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keywords: updated }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setSchedulerConfig(data);
+      }
+    } catch (err) {
+      console.error('Failed to remove keyword:', err);
+    }
+  };
+
+  // Trigger Immediate Run Now
+  const handleTriggerSchedulerNow = async () => {
+    setIsTriggeringScheduler(true);
+    try {
+      const res = await fetch(`${AI_SERVICE_URL}/api/scheduler/trigger`, {
+        method: 'POST',
+      });
+      if (res.ok) {
+        setTimeout(async () => {
+          const config = await fetchSchedulerConfig();
+          await fetchTopics(config?.keywords || []);
+        }, 2500);
+      }
+    } catch (err) {
+      console.error('Failed to trigger scheduler:', err);
+    } finally {
+      setTimeout(() => setIsTriggeringScheduler(false), 2000);
+    }
+  };
 
   // Check AI Service Health
   const checkServiceHealth = async () => {
@@ -126,10 +268,17 @@ export default function AIStudioPage() {
   };
 
   // Fetch Topics
-  const fetchTopics = async (query: string = '') => {
+  const fetchTopics = async (query: string | string[] = '') => {
     setLoadingTopics(true);
     try {
-      const queryParam = query && query !== 'Trending Headlines' ? `?query=${encodeURIComponent(query)}` : '';
+      let queryParam = '';
+      if (Array.isArray(query)) {
+        if (query.length > 0) {
+          queryParam = '?' + query.map((k) => `keywords=${encodeURIComponent(k)}`).join('&');
+        }
+      } else if (query && query !== 'Trending Headlines') {
+        queryParam = `?query=${encodeURIComponent(query)}`;
+      }
       const res = await fetch(`${AI_SERVICE_URL}/api/topics${queryParam}`);
       if (res.ok) {
         const data: Topic[] = await res.json();
@@ -170,7 +319,9 @@ export default function AIStudioPage() {
     checkServiceHealth();
     loadCategories();
     fetchTopics();
+    fetchSchedulerConfig();
   }, []);
+
 
   // Trigger Live SSE Generation (Preview-First by default)
   const startSynthesis = async (topicTitle: string, referenceUrls: string[] = []) => {
@@ -352,6 +503,219 @@ export default function AIStudioPage() {
             <RefreshCw className={`w-3.5 h-3.5 ${loadingTopics ? 'animate-spin' : ''}`} />
             <span>Refresh Feeds</span>
           </Button>
+        </div>
+      </div>
+
+      {/* Autonomous Discovery Scheduler Card */}
+      <div className="p-5 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] shadow-xs space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start sm:items-center gap-3.5">
+            <div className={`p-2.5 rounded-xl border transition-colors ${
+              schedulerConfig.is_enabled
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800/60'
+                : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-500 border-zinc-200 dark:border-zinc-800'
+            }`}>
+              <Clock className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
+                  Autonomous Discovery Scheduler
+                </h2>
+                <Badge
+                  variant={schedulerConfig.is_enabled ? 'default' : 'outline'}
+                  className={`text-[10px] font-semibold uppercase tracking-wider ${
+                    schedulerConfig.is_enabled
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-300 dark:border-emerald-800'
+                      : 'text-zinc-500 border-zinc-300 dark:border-zinc-700'
+                  }`}
+                >
+                  {schedulerConfig.is_enabled ? 'Active' : 'Paused'}
+                </Badge>
+                {schedulerConfig.is_enabled && schedulerConfig.next_run_at && (
+                  <span className="text-xs text-zinc-400 dark:text-zinc-500 hidden sm:inline">
+                    Next run: {new Date(schedulerConfig.next_run_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                Automatically scrapes news & synthesizes trends into the cache at zero extra hosting cost.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 pt-2 lg:pt-0 border-t lg:border-t-0 border-zinc-100 dark:border-zinc-800/80">
+            {/* Frequency Selector */}
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
+                Every:
+              </span>
+              <select
+                value={schedulerConfig.interval_minutes}
+                onChange={(e) => handleUpdateInterval(Number(e.target.value))}
+                disabled={!schedulerConfig.is_enabled}
+                className="text-xs px-2.5 py-1.5 rounded-lg font-medium bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-200 focus:outline-none focus:ring-1 focus:ring-purple-500 disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                <option value={30}>30 mins</option>
+                <option value={60}>1 hour</option>
+                <option value={180}>3 hours</option>
+                <option value={360}>6 hours</option>
+                <option value={720}>12 hours</option>
+                <option value={1440}>24 hours</option>
+              </select>
+            </div>
+
+            {/* Run Now Button */}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleTriggerSchedulerNow}
+              disabled={isTriggeringScheduler}
+              className="gap-1.5 text-xs h-8"
+            >
+              <RefreshCw className={`w-3 h-3 ${isTriggeringScheduler ? 'animate-spin text-purple-600' : ''}`} />
+              <span>{isTriggeringScheduler ? 'Triggering...' : 'Run Now'}</span>
+            </Button>
+
+            {/* Main Toggle Switch */}
+            <div className="flex items-center gap-2 pl-1">
+              <button
+                type="button"
+                onClick={handleToggleScheduler}
+                disabled={isTogglingScheduler}
+                aria-pressed={schedulerConfig.is_enabled}
+                title={schedulerConfig.is_enabled ? 'Pause Scheduler' : 'Activate Scheduler'}
+                className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-purple-500 focus:ring-offset-2 ${
+                  schedulerConfig.is_enabled ? 'bg-emerald-500' : 'bg-zinc-300 dark:bg-zinc-700'
+                } ${isTogglingScheduler ? 'opacity-50 cursor-not-allowed' : ''}`}
+              >
+                <span className="sr-only">Toggle Autonomous Scheduler</span>
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-xs ring-0 transition duration-200 ease-in-out ${
+                    schedulerConfig.is_enabled ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Collapsible Watchlist & Execution Telemetry */}
+        <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800/60">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => setShowSchedulerDetails(!showSchedulerDetails)}
+              className="flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 transition-colors"
+            >
+              <span>Watchlist & Telemetry ({schedulerConfig.keywords.length} topics)</span>
+              {showSchedulerDetails ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+
+            <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+              <span>Status:</span>
+              <span className={`font-mono font-semibold uppercase ${
+                schedulerConfig.last_status === 'SUCCESS' ? 'text-emerald-500' :
+                schedulerConfig.last_status === 'RUNNING' ? 'text-blue-500' :
+                schedulerConfig.last_status === 'ERROR' ? 'text-rose-500' : 'text-zinc-400'
+              }`}>
+                {schedulerConfig.last_status}
+              </span>
+              {schedulerConfig.last_run_at && (
+                <span className="hidden sm:inline">
+                  • Last run: {new Date(schedulerConfig.last_run_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {showSchedulerDetails && (
+            <div className="mt-3 pt-3 border-t border-dashed border-zinc-200 dark:border-zinc-800 space-y-3 animate-in fade-in-50">
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
+                    Scheduled Keyword Watchlist
+                  </span>
+                  {!showAddKeyword && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddKeyword(true)}
+                      className="flex items-center gap-1 text-xs text-purple-600 dark:text-purple-400 hover:underline font-medium"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Add Keyword</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {schedulerConfig.keywords.map((kw) => (
+                    <span
+                      key={kw}
+                      className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800/80 text-zinc-700 dark:text-zinc-300 font-medium"
+                    >
+                      <span>{kw}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveSchedulerKeyword(kw)}
+                        className="p-0.5 rounded hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 transition-colors"
+                        title={`Remove "${kw}"`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+
+                  {showAddKeyword && (
+                    <div className="inline-flex items-center gap-1 bg-zinc-50 dark:bg-zinc-900 border border-purple-400 dark:border-purple-600 rounded-lg px-2 py-0.5">
+                      <input
+                        type="text"
+                        autoFocus
+                        value={newKeywordInput}
+                        onChange={(e) => setNewKeywordInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleAddSchedulerKeyword(newKeywordInput);
+                          if (e.key === 'Escape') {
+                            setShowAddKeyword(false);
+                            setNewKeywordInput('');
+                          }
+                        }}
+                        placeholder="Keyword or domain..."
+                        className="text-xs bg-transparent border-none outline-none text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 w-32"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleAddSchedulerKeyword(newKeywordInput)}
+                        className="p-0.5 rounded text-purple-600 hover:text-purple-700"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowAddKeyword(false);
+                          setNewKeywordInput('');
+                        }}
+                        className="p-0.5 rounded text-zinc-400 hover:text-zinc-600"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {schedulerConfig.last_error && (
+                <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs text-rose-700 dark:text-rose-400 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+                  <div>
+                    <strong className="font-semibold">Last Execution Error: </strong>
+                    <span className="font-mono">{schedulerConfig.last_error}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

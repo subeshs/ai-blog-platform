@@ -33,7 +33,8 @@ class TopicResponse(BaseModel):
 
 
 class DiscoverRequest(BaseModel):
-    query: Optional[str] = Field(None, description="Keyword or topic to search, or None for trending")
+    query: Optional[str] = Field(None, description="Keyword or comma-separated keywords, or None for trending")
+    keywords: Optional[List[str]] = Field(None, description="List of keywords to discover")
 
 
 class GenerateStreamRequest(BaseModel):
@@ -65,7 +66,8 @@ async def _run_discovery_job(query: Optional[str], db: Session):
 
 @router.get("/topics", response_model=List[TopicResponse])
 async def get_cached_topics(
-    query: Optional[str] = Query(None, description="Keyword or topic filter"),
+    query: Optional[str] = Query(None, description="Keyword or comma-separated keywords"),
+    keywords: Optional[List[str]] = Query(None, description="List of keywords to filter by"),
     background_tasks: BackgroundTasks = BackgroundTasks(),
     db: Session = Depends(get_db),
 ):
@@ -73,12 +75,25 @@ async def get_cached_topics(
     Sub-100ms endpoint returning cached topics from agent.db.
     If cache is missing or stale, triggers background discovery.
     """
-    cached = scoring_service.get_cached_topics(query, db)
+    keyword_list: List[str] = []
+    if keywords:
+        keyword_list.extend([k.strip() for k in keywords if k and k.strip()])
+    if query:
+        parts = [p.strip() for p in query.split(",") if p and p.strip()]
+        keyword_list.extend(parts)
+
+    target_query = keyword_list if keyword_list else None
+    cached = scoring_service.get_cached_topics(target_query, db)
     if not cached:
         # Cache miss or expired: trigger immediate discovery or return fresh topics
-        raw_items = await feed_service.aggregate_all(query)
+        raw_items = []
+        feed_kws = target_query if target_query else [None]
+        for kw in feed_kws:
+            items = await feed_service.aggregate_all(kw)
+            raw_items.extend(items)
         existing_articles = await blog_client.get_existing_articles()
-        cached = scoring_service.rank_and_cache(raw_items, existing_articles, query, db)
+        primary_kw = target_query[0] if target_query else None
+        cached = scoring_service.rank_and_cache(raw_items, existing_articles, primary_kw, db)
 
     return [
         TopicResponse(
@@ -105,23 +120,25 @@ async def discover_topics(
     Manual discovery trigger: queries live feeds, scores candidates,
     updates agent.db, and returns the top 10 topics.
     """
-    raw_items = await feed_service.aggregate_all(payload.query)
+    target_kws: List[Optional[str]] = []
+    if payload.keywords:
+        target_kws.extend([k.strip() for k in payload.keywords if k and k.strip()])
+    elif payload.query:
+        parts = [p.strip() for p in payload.query.split(",") if p and p.strip()]
+        target_kws.extend(parts)
+    else:
+        target_kws = [None]
+
     existing_articles = await blog_client.get_existing_articles()
+    all_cached = []
 
-    logger.info(
-        "[/api/discover] raw_items (%d items):\n%s",
-        len(raw_items),
-        json.dumps(raw_items[:5], indent=2, default=str)
-        + (f"\n... and {len(raw_items) - 5} more raw items" if len(raw_items) > 5 else ""),
-    )
-    logger.info(
-        "[/api/discover] existing_articles (%d items):\n%s",
-        len(existing_articles),
-        json.dumps(existing_articles[:10], indent=2, default=str)
-        + (f"\n... and {len(existing_articles) - 10} more existing articles" if len(existing_articles) > 10 else ""),
-    )
+    for kw in target_kws:
+        raw_items = await feed_service.aggregate_all(kw)
+        cached = scoring_service.rank_and_cache(raw_items, existing_articles, kw, db)
+        all_cached.extend(cached)
 
-    cached = scoring_service.rank_and_cache(raw_items, existing_articles, payload.query, db)
+    all_cached.sort(key=lambda x: x.score, reverse=True)
+    top_cached = all_cached[:10]
 
     return [
         TopicResponse(
@@ -135,7 +152,7 @@ async def discover_topics(
             category_suggestion=t.category_suggestion,
             discovered_at=t.discovered_at.isoformat() if t.discovered_at else "",
         )
-        for t in cached
+        for t in top_cached
     ]
 
 

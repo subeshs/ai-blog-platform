@@ -152,19 +152,29 @@ class ScoringService:
         logger.info("Persisted %d cached topics for query '%s'", len(saved_topics), query_key)
         return saved_topics
 
-    def get_cached_topics(self, query: Optional[str], db: Session) -> List[CachedTopic]:
-        """Retrieve cached topics for query if fresh (< 6h TTL). Returns empty list if stale or missing."""
-        query_key = (query or "trending").strip().lower()
+    def get_cached_topics(
+        self,
+        query: Optional[Any],
+        db: Session,
+        limit: int = 10,
+    ) -> List[CachedTopic]:
+        """Retrieve cached topics for query/keywords if fresh (< 6h TTL). If query is omitted or 'trending', returns top-ranked topics across all keywords."""
         ttl_cutoff = datetime.now(timezone.utc) - timedelta(hours=settings.CACHE_TTL_HOURS)
+
+        query_filter = [CachedTopic.cached_at >= ttl_cutoff]
+        if query:
+            if isinstance(query, list):
+                kw_lowers = [k.strip().lower() for k in query if k and k.strip().lower() not in ("trending", "all", "")]
+                if kw_lowers:
+                    query_filter.append(CachedTopic.query_keyword.in_(kw_lowers))
+            elif isinstance(query, str) and query.strip().lower() not in ("trending", "all", ""):
+                query_filter.append(CachedTopic.query_keyword == query.strip().lower())
 
         cached = (
             db.query(CachedTopic)
-            .filter(
-                CachedTopic.query_keyword == query_key,
-                CachedTopic.cached_at >= ttl_cutoff,
-            )
+            .filter(*query_filter)
             .order_by(CachedTopic.score.desc())
-            .limit(10)
+            .limit(limit)
             .all()
         )
         return cached

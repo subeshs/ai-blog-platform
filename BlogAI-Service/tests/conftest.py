@@ -5,6 +5,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
+from app.models.topic import CachedTopic
+from app.models.scheduler import SchedulerConfig
 from app.main import app
 
 # In-memory SQLite for testing

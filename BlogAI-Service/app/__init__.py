@@ -1,0 +1,1 @@
+"""BlogAI-Service application package."""

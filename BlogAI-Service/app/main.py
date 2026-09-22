@@ -6,6 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.database import init_db
 from app.routers.agent import router as agent_router
+from app.routers.scheduler import router as scheduler_router
+from app.scheduler.manager import scheduler_manager
 from app.logger import setup_logging
 
 setup_logging()
@@ -16,8 +18,12 @@ logger = logging.getLogger("blog_ai_service.main")
 async def lifespan(app: FastAPI):
     logger.info("Initializing BlogAI-Service database...")
     init_db()
+    logger.info("Initializing in-process autonomous scheduler...")
+    scheduler_manager.initialize()
     logger.info("BlogAI-Service initialized on port %d", settings.PORT)
     yield
+    logger.info("Shutting down in-process autonomous scheduler...")
+    scheduler_manager.shutdown()
     logger.info("BlogAI-Service shutting down.")
 
 
@@ -38,6 +44,7 @@ app.add_middleware(
 )
 
 app.include_router(agent_router)
+app.include_router(scheduler_router)
 
 
 @app.get("/health")

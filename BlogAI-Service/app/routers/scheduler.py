@@ -1,0 +1,46 @@
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+from app.database import get_db
+from app.scheduler.manager import scheduler_manager
+
+router = APIRouter(prefix="/api/scheduler", tags=["scheduler"])
+
+
+class ToggleRequest(BaseModel):
+    is_enabled: bool = Field(..., description="True to enable scheduler, False to pause")
+
+
+class UpdateConfigRequest(BaseModel):
+    interval_minutes: Optional[int] = Field(None, ge=5, le=10080, description="Interval in minutes (min 5, max 7 days)")
+    keywords: Optional[List[str]] = Field(None, description="List of keywords to track")
+
+
+@router.get("/config")
+def get_scheduler_config(db: Session = Depends(get_db)):
+    """Get current scheduler configuration, ON/OFF state, and next run timestamp."""
+    return scheduler_manager.get_status(db=db)
+
+
+@router.post("/toggle")
+def toggle_scheduler(payload: ToggleRequest, db: Session = Depends(get_db)):
+    """Turn the autonomous discovery scheduler ON or OFF."""
+    return scheduler_manager.toggle(payload.is_enabled, db=db)
+
+
+@router.post("/config")
+def update_scheduler_config(payload: UpdateConfigRequest, db: Session = Depends(get_db)):
+    """Update scheduler frequency and target keywords."""
+    return scheduler_manager.update_config(
+        interval_minutes=payload.interval_minutes,
+        keywords=payload.keywords,
+        db=db,
+    )
+
+
+@router.post("/trigger")
+async def trigger_scheduler_now():
+    """Trigger an immediate out-of-band discovery run."""
+    return scheduler_manager.trigger_now()
+

@@ -22,6 +22,12 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "sqlite:///./agent.db"
     CACHE_TTL_HOURS: int = 6
 
+    # Telegram Bot Configuration (Optional for notifications & alerts)
+    TELEGRAM_BOT_TOKEN: str = ""
+    TELEGRAM_CHAT_ID: str = ""
+    NOTIFY_ON_DISCOVERY: bool = True
+    NOTIFY_ON_DRAFT: bool = True
+
     model_config = SettingsConfigDict(
         env_file=(".env", "BlogAI-Service/.env"),
         env_file_encoding="utf-8",
