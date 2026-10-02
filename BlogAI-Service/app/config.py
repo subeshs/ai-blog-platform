@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     ALLOW_SIMULATION: bool = False
 
     DATABASE_URL: str = "sqlite:///./agent.db"
-    CACHE_TTL_HOURS: int = 6
+    CACHE_TTL_HOURS: int = 24
 
     # Telegram Bot Configuration (Optional for notifications & alerts)
     TELEGRAM_BOT_TOKEN: str = ""

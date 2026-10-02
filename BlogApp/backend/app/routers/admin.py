@@ -183,6 +183,7 @@ def admin_create_article(payload: ArticleCreate, db: Session = Depends(get_db)):
         content_markdown=payload.content_markdown,
         hero_image_url=payload.hero_image_url,
         hero_image_alt=payload.hero_image_alt,
+        hero_image_prompt=payload.hero_image_prompt,
         category_id=payload.category_id,
         author_id=default_author.id,
         status=payload.status,
@@ -193,10 +194,28 @@ def admin_create_article(payload: ArticleCreate, db: Session = Depends(get_db)):
         canonical_url=payload.canonical_url,
     )
 
-    # Attach tags if provided
+    # Attach tags if provided by ID or name
+    assigned_tags = []
     if payload.tag_ids:
         tags = db.query(Tag).filter(Tag.id.in_(payload.tag_ids)).all()
-        new_article.tags = tags
+        assigned_tags.extend(tags)
+
+    if payload.tag_names:
+        for name in payload.tag_names:
+            name_clean = name.strip()
+            if not name_clean:
+                continue
+            tag = db.query(Tag).filter(Tag.name.ilike(name_clean)).first()
+            if not tag:
+                base_tag_slug = generate_unique_slug(db, name_clean, Tag)
+                tag = Tag(name=name_clean, slug=base_tag_slug)
+                db.add(tag)
+                db.flush()
+            if tag not in assigned_tags:
+                assigned_tags.append(tag)
+
+    if assigned_tags:
+        new_article.tags = assigned_tags
 
     # Add sources if provided
     if payload.sources:
@@ -276,6 +295,9 @@ def admin_update_article(
     if payload.hero_image_alt is not None:
         article.hero_image_alt = payload.hero_image_alt
 
+    if payload.hero_image_prompt is not None:
+        article.hero_image_prompt = payload.hero_image_prompt
+
     if payload.category_id is not None:
         article.category_id = payload.category_id
 
@@ -295,10 +317,25 @@ def admin_update_article(
                 article.published_at = datetime.now(timezone.utc)
         article.status = payload.status
 
-    # Update tags if provided
-    if payload.tag_ids is not None:
-        tags = db.query(Tag).filter(Tag.id.in_(payload.tag_ids)).all()
-        article.tags = tags
+    # Update tags if provided by ID or name
+    if payload.tag_ids is not None or payload.tag_names is not None:
+        updated_tags = []
+        if payload.tag_ids is not None:
+            updated_tags.extend(db.query(Tag).filter(Tag.id.in_(payload.tag_ids)).all())
+        if payload.tag_names is not None:
+            for name in payload.tag_names:
+                name_clean = name.strip()
+                if not name_clean:
+                    continue
+                tag = db.query(Tag).filter(Tag.name.ilike(name_clean)).first()
+                if not tag:
+                    base_tag_slug = generate_unique_slug(db, name_clean, Tag)
+                    tag = Tag(name=name_clean, slug=base_tag_slug)
+                    db.add(tag)
+                    db.flush()
+                if tag not in updated_tags:
+                    updated_tags.append(tag)
+        article.tags = updated_tags
 
     # Update sources if provided
     if payload.sources is not None:

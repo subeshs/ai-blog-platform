@@ -80,12 +80,14 @@ class ScraperService:
 
                 # Publisher estimation from domain
                 publisher = self._extract_publisher(clean_url, soup)
+                og_image = self._extract_image(soup)
 
                 return {
                     "url": clean_url,
                     "title": title or "Reference Document",
                     "content": clean_text,
                     "publisher": publisher,
+                    "og_image": og_image,
                     "word_count": len(words),
                     "success": True,
                 }
@@ -97,6 +99,7 @@ class ScraperService:
                 "title": "",
                 "content": f"[Could not scrape content from {clean_url}: {exc}]",
                 "publisher": "",
+                "og_image": None,
                 "success": False,
             }
 
@@ -105,6 +108,15 @@ class ScraperService:
         tasks = [self.scrape_url(url) for url in urls if url]
         results = await asyncio.gather(*tasks, return_exceptions=False)
         return results
+
+    def _extract_image(self, soup: BeautifulSoup) -> Optional[str]:
+        """Extract OpenGraph or Twitter preview image URL if available."""
+        og_img = soup.find("meta", property="og:image") or soup.find("meta", attrs={"name": "twitter:image"})
+        if og_img and og_img.get("content"):
+            img_url = og_img["content"].strip()
+            if img_url.startswith("http://") or img_url.startswith("https://"):
+                return img_url
+        return None
 
     def _extract_publisher(self, url: str, soup: BeautifulSoup) -> str:
         """Infer publisher name from metadata or hostname."""

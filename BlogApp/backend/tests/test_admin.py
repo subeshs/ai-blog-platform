@@ -215,3 +215,26 @@ def test_admin_get_users(admin_client, db_session):
     assert "password_hash" not in users[0]  # Ensure password hash is sanitized
 
 
+def test_admin_create_article_with_tag_names_and_image_prompt(admin_client, db_session):
+    """Test auto-creation of tags from string names and persisting hero_image_prompt."""
+    payload = {
+        "title": "Quantum Advantage Explained",
+        "content_markdown": "# Quantum Advantage\n\nFull analysis of quantum supremacy.",
+        "status": "AI_DRAFT",
+        "tag_names": ["Quantum", "Physics", "Computing"],
+        "hero_image_prompt": "Cinematic 3D render of superconducting qubits glowing in neon blue",
+    }
+
+    res = admin_client.post("/api/admin/articles", json=payload)
+    assert res.status_code == 201
+    data = res.json()
+    assert data["title"] == "Quantum Advantage Explained"
+    assert data["status"] == "AI_DRAFT"
+    assert data["hero_image_prompt"] == "Cinematic 3D render of superconducting qubits glowing in neon blue"
+    assert len(data["tags"]) == 3
+    tag_names = [t["name"] for t in data["tags"]]
+    assert "Quantum" in tag_names
+    assert "Physics" in tag_names
+    assert "Computing" in tag_names
+
+

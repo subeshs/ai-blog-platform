@@ -40,6 +40,7 @@ class Article(Base):
     content_markdown = Column(Text, nullable=False)
     hero_image_url = Column(String(1024), nullable=True)
     hero_image_alt = Column(String(255), nullable=True)
+    hero_image_prompt = Column(Text, nullable=True)
     
     category_id = Column(Integer, ForeignKey("categories.id", ondelete="SET NULL"), nullable=True, index=True)
     author_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)

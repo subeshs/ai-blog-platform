@@ -59,3 +59,36 @@ class SchedulerConfig(Base):
         if not isinstance(keywords_list, list):
             keywords_list = DEFAULT_KEYWORDS.copy()
         self.keywords = json.dumps(keywords_list)
+
+
+class JobExecutionLog(Base):
+    """
+    Audit log persisting every execution of autonomous discovery or background jobs.
+    Allows editors to inspect history, duration, topics discovered, and errors.
+    """
+    __tablename__ = "job_execution_logs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    job_name = Column(String(100), default="discover_topics", nullable=False)
+    trigger_type = Column(String(50), default="SCHEDULED", nullable=False)  # SCHEDULED, MANUAL, CLI
+    started_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+    duration_seconds = Column(Integer, default=0, nullable=False)
+    status = Column(String(50), default="RUNNING", nullable=False)  # RUNNING, SUCCESS, FAILED
+    topics_count = Column(Integer, default=0, nullable=False)
+    error_message = Column(Text, nullable=True)
+    details = Column(Text, nullable=True)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "job_name": self.job_name,
+            "trigger_type": self.trigger_type,
+            "started_at": self.started_at.isoformat() if self.started_at else None,
+            "completed_at": self.completed_at.isoformat() if self.completed_at else None,
+            "duration_seconds": self.duration_seconds,
+            "status": self.status,
+            "topics_count": self.topics_count,
+            "error_message": self.error_message,
+        }
+

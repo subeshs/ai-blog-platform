@@ -1,7 +1,7 @@
 {
   "venvPath": "BlogApp/backend",
   "venv": ".venv",
-  "typeCheckingMode": "off",
+  "typeCheckingMode": "basic",
   "useLibraryCodeForTypes": true,
   "executionEnvironments": [
     {

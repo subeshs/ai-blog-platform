@@ -14,10 +14,23 @@ import {
   User as UserIcon,
   Users,
   Sparkles,
+  Bell,
+  CheckCheck,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { api } from '@/lib/api';
 import { User } from '@/types';
+
+interface AdminNotification {
+  id: string;
+  title: string;
+  message: string;
+  type: string;
+  timestamp: string;
+  link: string;
+}
+
+const AI_SERVICE_URL = process.env.NEXT_PUBLIC_AI_SERVICE_URL || 'http://localhost:8001';
 
 export default function AdminLayout({
   children,
@@ -29,6 +42,31 @@ export default function AdminLayout({
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
 
+  // In-app Notifications State
+  const [notifications, setNotifications] = useState<AdminNotification[]>([]);
+  const [unreadCount, setUnreadCount] = useState<number>(0);
+  const [showNotifications, setShowNotifications] = useState<boolean>(false);
+
+  const fetchNotifications = async () => {
+    try {
+      const res = await fetch(`${AI_SERVICE_URL}/api/scheduler/notifications?limit=8`);
+      if (res.ok) {
+        const data: AdminNotification[] = await res.json();
+        setNotifications(data);
+        // Only count notifications from the last 24h as active unread if not viewed
+        setUnreadCount(data.length);
+      }
+    } catch {
+      // Quiet fail if service is offline
+    }
+  };
+
+  useEffect(() => {
+    fetchNotifications();
+    const interval = setInterval(fetchNotifications, 30000); // 30s gentle poll
+    return () => clearInterval(interval);
+  }, []);
+
   useEffect(() => {
     // Check local token presence
     if (!api.auth.isAuthenticated()) {
@@ -36,23 +74,22 @@ export default function AdminLayout({
       return;
     }
 
-    const user = api.auth.getUser();
-    if (user) {
-      setCurrentUser(user);
-      setIsCheckingAuth(false);
-    } else {
-      // Validate with backend /api/auth/me
-      api.auth
-        .getMe()
-        .then((fetchedUser) => {
-          setCurrentUser(fetchedUser);
-          setIsCheckingAuth(false);
-        })
-        .catch(() => {
-          api.auth.logout();
-          router.replace(`/login?redirect=${encodeURIComponent(pathname)}`);
-        });
+    const cachedUser = api.auth.getUser();
+    if (cachedUser) {
+      setCurrentUser(cachedUser);
     }
+
+    // Always validate token with backend /api/auth/me
+    api.auth
+      .getMe()
+      .then((fetchedUser) => {
+        setCurrentUser(fetchedUser);
+        setIsCheckingAuth(false);
+      })
+      .catch(() => {
+        api.auth.logout();
+        router.replace(`/login?redirect=${encodeURIComponent(pathname)}`);
+      });
   }, [pathname, router]);
 
   const handleLogout = () => {
@@ -85,13 +122,103 @@ export default function AdminLayout({
       {/* Admin Sidebar */}
       <aside className="w-full lg:w-64 flex-shrink-0">
         <div className="border border-zinc-200 dark:border-zinc-800 rounded-2xl bg-zinc-50/50 dark:bg-[#111114] p-5 space-y-6">
-          <div className="flex items-center gap-2.5 pb-4 border-b border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100">
-            <div className="w-8 h-8 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 flex items-center justify-center font-bold">
-              <Shield className="w-4 h-4" />
+          <div className="flex items-center justify-between pb-4 border-b border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 relative">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 flex items-center justify-center font-bold shadow-xs">
+                <Shield className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="font-serif font-bold text-sm">Editorial Desk</h2>
+                <p className="text-[11px] text-zinc-500 font-mono">Guarded Control</p>
+              </div>
             </div>
-            <div>
-              <h2 className="font-serif font-bold text-sm">Editorial Desk</h2>
-              <p className="text-[11px] text-zinc-500 font-mono">Guarded Control Panel</p>
+
+            {/* Notification Bell Button */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowNotifications(!showNotifications);
+                  if (!showNotifications) setUnreadCount(0);
+                }}
+                className="relative p-1.5 rounded-lg text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                title="Notifications"
+                aria-label="View recent discovery alerts"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-purple-600 text-[9px] font-bold text-white shadow-xs animate-pulse">
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </span>
+                )}
+              </button>
+
+              {/* Notification Popover Dropdown */}
+              {showNotifications && (
+                <div className="absolute left-0 lg:left-auto lg:right-0 mt-2 w-80 rounded-2xl bg-white dark:bg-[#18181b] border border-zinc-200 dark:border-zinc-700 shadow-xl z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+                  <div className="px-4 py-3 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="w-3.5 h-3.5 text-purple-600" />
+                      <span className="text-xs font-bold text-zinc-900 dark:text-zinc-100 uppercase tracking-wider">
+                        Discovery Alerts
+                      </span>
+                    </div>
+                    {notifications.length > 0 && (
+                      <button
+                        onClick={() => setNotifications([])}
+                        className="text-[10px] text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300 flex items-center gap-1 cursor-pointer"
+                      >
+                        <CheckCheck className="w-3 h-3" />
+                        Clear
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="max-h-72 overflow-y-auto divide-y divide-zinc-100 dark:divide-zinc-800">
+                    {notifications.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-zinc-500">
+                        No recent alerts. Discovery runs and notifications will appear here.
+                      </div>
+                    ) : (
+                      notifications.map((n) => (
+                        <Link
+                          key={n.id}
+                          href={n.link || '/admin/ai'}
+                          onClick={() => setShowNotifications(false)}
+                          className="block p-3.5 hover:bg-zinc-50 dark:hover:bg-zinc-800/60 transition-colors"
+                        >
+                          <div className="flex items-start gap-2">
+                            <span className="mt-1 h-2 w-2 rounded-full bg-purple-500 flex-shrink-0" />
+                            <div className="space-y-0.5">
+                              <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                                {n.title}
+                              </p>
+                              <p className="text-[11px] text-zinc-500 leading-snug line-clamp-2">
+                                {n.message}
+                              </p>
+                              {n.timestamp && (
+                                <p className="text-[10px] text-zinc-400 font-mono pt-0.5">
+                                  {new Date(n.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        </Link>
+                      ))
+                    )}
+                  </div>
+
+                  <div className="p-2 border-t border-zinc-100 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/50 text-center">
+                    <Link
+                      href="/admin/ai"
+                      onClick={() => setShowNotifications(false)}
+                      className="text-[11px] font-semibold text-purple-600 dark:text-purple-400 hover:underline"
+                    >
+                      Open AI Web Studio &rarr;
+                    </Link>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 

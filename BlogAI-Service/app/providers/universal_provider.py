@@ -198,6 +198,9 @@ class UniversalAIProvider(BaseAIProvider):
             "title: Article Title Here\n"
             "excerpt: 1-2 sentence compelling teaser excerpt\n"
             "tags: [Tag1, Tag2, Tag3]\n"
+            "hero_image_prompt: A vivid, cinematic visual description of an editorial hero image for this article (suitable for Midjourney or Stable Diffusion)\n"
+            "seo_title: Concise SEO title (50-60 characters)\n"
+            "seo_description: Meta description (140-160 characters)\n"
             "---\n\n"
             "Markdown content begins here directly with an engaging introduction.\n"
             "Requirements:\n"
@@ -277,6 +280,9 @@ class UniversalAIProvider(BaseAIProvider):
         title = default_title
         excerpt = ""
         tags = ["Technology", "Analysis", "Engineering"]
+        hero_image_prompt = f"Cinematic 3D editorial illustration of {default_title}, dramatic lighting, 8k resolution"
+        seo_title = default_title
+        seo_description = ""
         content = raw
 
         if raw.startswith("---"):
@@ -293,6 +299,12 @@ class UniversalAIProvider(BaseAIProvider):
                     elif line_clean.lower().startswith("tags:"):
                         t_str = line_clean.split(":", 1)[1].strip().strip("[]")
                         tags = [t.strip().strip('"\'') for t in t_str.split(",") if t.strip()]
+                    elif line_clean.lower().startswith("hero_image_prompt:"):
+                        hero_image_prompt = line_clean.split(":", 1)[1].strip().strip('"\'')
+                    elif line_clean.lower().startswith("seo_title:"):
+                        seo_title = line_clean.split(":", 1)[1].strip().strip('"\'')
+                    elif line_clean.lower().startswith("seo_description:"):
+                        seo_description = line_clean.split(":", 1)[1].strip().strip('"\'')
 
         elif raw.startswith("{") or "```json" in raw:
             try:
@@ -302,6 +314,9 @@ class UniversalAIProvider(BaseAIProvider):
                     "excerpt": parsed.get("excerpt", ""),
                     "content_markdown": parsed.get("content_markdown", raw),
                     "suggested_tags": parsed.get("suggested_tags", tags),
+                    "hero_image_prompt": parsed.get("hero_image_prompt", hero_image_prompt),
+                    "seo_title": parsed.get("seo_title", seo_title),
+                    "seo_description": parsed.get("seo_description", seo_description or excerpt),
                 }
             except Exception:
                 pass
@@ -311,6 +326,9 @@ class UniversalAIProvider(BaseAIProvider):
             "excerpt": excerpt or (content[:180].replace("\n", " ") + "..."),
             "content_markdown": content,
             "suggested_tags": tags,
+            "hero_image_prompt": hero_image_prompt,
+            "seo_title": seo_title or title or default_title,
+            "seo_description": seo_description or excerpt or (content[:155].replace("\n", " ") + "..."),
         }
 
     def _simulate_fact_extraction(self, topic_title: str, reference_texts: List[str]) -> Dict[str, Any]:
@@ -416,6 +434,9 @@ class IngestionOrchestrator:
             "excerpt": excerpt,
             "content_markdown": markdown.strip(),
             "suggested_tags": ["Architecture", "Engineering", "Analysis", "Production"],
+            "hero_image_prompt": f"Cinematic 3D render of {topic_title}, dramatic volumetric lighting, futuristic aesthetic, 8k resolution",
+            "seo_title": f"{topic_title} - Architectural & Technical Deep Dive",
+            "seo_description": excerpt[:155],
         }
 
 

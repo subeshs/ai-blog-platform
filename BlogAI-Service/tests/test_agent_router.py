@@ -90,6 +90,8 @@ def test_save_draft_endpoint(client):
                 "content_markdown": "## Reviewed Content\n\nSome text here.",
                 "category_id": 2,
                 "sources": [{"title": "arXiv", "url": "https://arxiv.org"}],
+                "tag_names": ["Quantum", "Hardware"],
+                "hero_image_prompt": "Cinematic 3D render of quantum qubits",
             },
         )
         assert res.status_code == 200
@@ -97,4 +99,17 @@ def test_save_draft_endpoint(client):
         assert data["id"] == 105
         assert data["status"] == "AI_DRAFT"
         assert data["slug"] == "reviewed-quantum-post"
+
+
+def test_generate_image_endpoint(client):
+    res = client.post(
+        "/api/generate-image",
+        json={"prompt": "Futuristic quantum computer in obsidian neon room"},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert "image_url" in data
+    assert "https://image.pollinations.ai/prompt/" in data["image_url"]
+    assert data["prompt"] == "Futuristic quantum computer in obsidian neon room"
+
 

@@ -31,10 +31,24 @@ import {
   X,
   ChevronDown,
   ChevronUp,
+  Image as ImageIcon,
+  History,
+  Layers,
+  Settings,
+  HardDrive,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
+import { ImageProviderSettingsModal } from '@/components/ImageProviderSettingsModal';
+import { ImageProviderSelector } from '@/components/ImageProviderSelector';
+import {
+  getImageProviderConfig,
+  getActiveApiKey,
+  getActiveModel,
+  PROVIDER_METADATA,
+  ImageProviderConfig,
+} from '@/lib/image-provider-config';
 import { api } from '@/lib/api';
 import { Category } from '@/types';
 
@@ -59,6 +73,22 @@ interface SynthesizedDraft {
   category_name?: string;
   sources: { title: string; publisher?: string; url: string }[];
   status: string;
+  hero_image_prompt?: string;
+  hero_image_url?: string;
+  seo_title?: string;
+  seo_description?: string;
+}
+
+interface ExecutionLog {
+  id: number;
+  job_name: string;
+  trigger_type: string;
+  started_at: string;
+  completed_at?: string;
+  duration_seconds?: number;
+  status: string;
+  topics_count: number;
+  error_message?: string;
 }
 
 type TonePreset = 'DEEP_DIVE' | 'EXECUTIVE' | 'TUTORIAL';
@@ -123,6 +153,14 @@ export default function AIStudioPage() {
   const [newKeywordInput, setNewKeywordInput] = useState<string>('');
   const [showAddKeyword, setShowAddKeyword] = useState<boolean>(false);
   const [showSchedulerDetails, setShowSchedulerDetails] = useState<boolean>(false);
+  const [showHistoryModal, setShowHistoryModal] = useState<boolean>(false);
+  const [executionLogs, setExecutionLogs] = useState<ExecutionLog[]>([]);
+  const [loadingLogs, setLoadingLogs] = useState<boolean>(false);
+  const [isGeneratingImage, setIsGeneratingImage] = useState<boolean>(false);
+  const [imageGenStatus, setImageGenStatus] = useState<string | null>(null);
+  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [providerConfig, setProviderConfig] = useState<ImageProviderConfig>(getImageProviderConfig());
+  const [imageError, setImageError] = useState<boolean>(false);
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -220,6 +258,22 @@ export default function AIStudioPage() {
     }
   };
 
+  // Fetch Execution Audit History
+  const fetchExecutionLogs = async () => {
+    setLoadingLogs(true);
+    try {
+      const res = await fetch(`${AI_SERVICE_URL}/api/scheduler/history?limit=10`);
+      if (res.ok) {
+        const data = await res.json();
+        setExecutionLogs(data);
+      }
+    } catch (err) {
+      console.error('Failed to load scheduler execution history:', err);
+    } finally {
+      setLoadingLogs(false);
+    }
+  };
+
   // Trigger Immediate Run Now
   const handleTriggerSchedulerNow = async () => {
     setIsTriggeringScheduler(true);
@@ -231,6 +285,7 @@ export default function AIStudioPage() {
         setTimeout(async () => {
           const config = await fetchSchedulerConfig();
           await fetchTopics(config?.keywords || []);
+          await fetchExecutionLogs();
         }, 2500);
       }
     } catch (err) {
@@ -320,6 +375,7 @@ export default function AIStudioPage() {
     loadCategories();
     fetchTopics();
     fetchSchedulerConfig();
+    fetchExecutionLogs();
   }, []);
 
 
@@ -413,6 +469,69 @@ export default function AIStudioPage() {
     }
   };
 
+  // Generate AI Hero Image On-Demand
+  const handleGenerateHeroImage = async () => {
+    if (!previewDraft) return;
+
+    const currentKey = getActiveApiKey(providerConfig);
+    if (!currentKey && providerConfig.provider !== 'pollinations') {
+      setIsSettingsOpen(true);
+      setImageGenStatus(
+        `Please configure your ${PROVIDER_METADATA[providerConfig.provider].name} API key first.`
+      );
+      return;
+    }
+
+    setIsGeneratingImage(true);
+    setImageError(false);
+    const meta = PROVIDER_METADATA[providerConfig.provider];
+    setImageGenStatus(`Synthesizing with ${meta.badge}...`);
+
+    try {
+      const res = await fetch(`${AI_SERVICE_URL}/api/generate-image`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: previewDraft.hero_image_prompt || previewDraft.title,
+          provider: providerConfig.provider,
+          api_key: currentKey || undefined,
+          model: getActiveModel(providerConfig),
+          save_local: providerConfig.saveLocal,
+          article_title: previewDraft.title,
+          width: 1200,
+          height: 630,
+        }),
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || `Failed to generate image (${res.status})`);
+      }
+
+      const data = await res.json();
+      if (data.image_url) {
+        setImageError(false);
+        setPreviewDraft((prev) =>
+          prev
+            ? {
+                ...prev,
+                hero_image_url: data.image_url,
+                hero_image_prompt: data.prompt || prev.hero_image_prompt,
+              }
+            : null
+        );
+        setImageGenStatus(
+          `Image ready via ${data.provider}${data.is_local ? ' (Saved to Server Media 💾)' : ''}`
+        );
+      }
+    } catch (err: any) {
+      setImageGenStatus(err.message || 'Image generation failed.');
+    } finally {
+      setIsGeneratingImage(false);
+      setTimeout(() => setImageGenStatus(null), 5000);
+    }
+  };
+
   // Save Reviewed Draft to Database
   const handleSaveDraft = async () => {
     if (!previewDraft) return;
@@ -430,6 +549,11 @@ export default function AIStudioPage() {
           category_id: previewDraft.category_id,
           sources: previewDraft.sources,
           status: 'AI_DRAFT',
+          hero_image_url: previewDraft.hero_image_url,
+          hero_image_prompt: previewDraft.hero_image_prompt,
+          seo_title: previewDraft.seo_title,
+          seo_description: previewDraft.seo_description,
+          tag_names: previewDraft.suggested_tags,
         }),
       });
 
@@ -603,14 +727,29 @@ export default function AIStudioPage() {
         {/* Collapsible Watchlist & Execution Telemetry */}
         <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800/60">
           <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => setShowSchedulerDetails(!showSchedulerDetails)}
-              className="flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 transition-colors"
-            >
-              <span>Watchlist & Telemetry ({schedulerConfig.keywords.length} topics)</span>
-              {showSchedulerDetails ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            </button>
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                onClick={() => setShowSchedulerDetails(!showSchedulerDetails)}
+                className="flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 transition-colors"
+              >
+                <span>Watchlist ({schedulerConfig.keywords.length})</span>
+                {showSchedulerDetails ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowHistoryModal(!showHistoryModal);
+                  if (!showHistoryModal) fetchExecutionLogs();
+                }}
+                className="flex items-center gap-1.5 text-xs font-medium text-purple-600 dark:text-purple-400 hover:underline transition-colors"
+              >
+                <History className="w-3.5 h-3.5" />
+                <span>Audit History ({executionLogs.length})</span>
+                {showHistoryModal ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </button>
+            </div>
 
             <div className="flex items-center gap-2 text-[11px] text-zinc-400">
               <span>Status:</span>
@@ -712,6 +851,69 @@ export default function AIStudioPage() {
                     <strong className="font-semibold">Last Execution Error: </strong>
                     <span className="font-mono">{schedulerConfig.last_error}</span>
                   </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {showHistoryModal && (
+            <div className="mt-3 pt-3 border-t border-dashed border-zinc-200 dark:border-zinc-800 space-y-2.5 animate-in fade-in-50">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
+                  Discovery Run Audit History
+                </span>
+                <button
+                  type="button"
+                  onClick={fetchExecutionLogs}
+                  disabled={loadingLogs}
+                  className="flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200"
+                >
+                  <RefreshCw className={`w-3 h-3 ${loadingLogs ? 'animate-spin' : ''}`} />
+                  <span>Refresh</span>
+                </button>
+              </div>
+
+              {executionLogs.length === 0 ? (
+                <div className="text-xs text-zinc-400 italic py-2">
+                  No automated runs logged yet. Trigger "Run Now" or let the scheduler execute.
+                </div>
+              ) : (
+                <div className="divide-y divide-zinc-100 dark:divide-zinc-800/60 max-h-56 overflow-y-auto rounded-xl border border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-50/50 dark:bg-zinc-900/30">
+                  {executionLogs.map((log) => (
+                    <div key={log.id} className="p-2.5 flex items-center justify-between text-xs gap-3">
+                      <div className="flex items-center gap-2">
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold uppercase ${
+                          log.trigger_type === 'MANUAL'
+                            ? 'bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                            : 'bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300'
+                        }`}>
+                          {log.trigger_type}
+                        </span>
+                        <span className={`w-1.5 h-1.5 rounded-full ${
+                          log.status === 'SUCCESS' ? 'bg-emerald-500' :
+                          log.status === 'RUNNING' ? 'bg-blue-500 animate-pulse' :
+                          'bg-rose-500'
+                        }`} />
+                        <span className="font-medium text-zinc-800 dark:text-zinc-200">
+                          {log.topics_count} {log.topics_count === 1 ? 'topic' : 'topics'} discovered
+                        </span>
+                        {log.duration_seconds !== undefined && log.duration_seconds !== null && (
+                          <span className="text-[11px] text-zinc-400 font-mono">
+                            ({log.duration_seconds}s)
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+                        <span>{new Date(log.started_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                        {log.error_message && (
+                          <span className="text-rose-500 truncate max-w-xs" title={log.error_message}>
+                            • {log.error_message}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
@@ -1113,6 +1315,144 @@ export default function AIStudioPage() {
                   />
                 </div>
 
+                {/* Hero Image & AI Visual Identity */}
+                <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/40 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <ImageIcon className="w-4 h-4 text-purple-600 dark:text-purple-400" />
+                      <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider">
+                        Hero Image & Generation Prompt
+                      </label>
+                    </div>
+                    {previewDraft.hero_image_url && (
+                      <div className="flex items-center gap-2 text-[11px] font-medium">
+                        {previewDraft.hero_image_url.includes('/uploads/hero_images/') && (
+                          <span className="text-indigo-600 dark:text-indigo-400 font-mono flex items-center gap-1">
+                            <HardDrive className="w-3 h-3" /> Stored Locally
+                          </span>
+                        )}
+                        <span className="text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                          <Check className="w-3 h-3" /> Image Attached
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Image Loading State */}
+                  {isGeneratingImage && (
+                    <div className="relative rounded-lg overflow-hidden border border-purple-300 dark:border-purple-900 bg-purple-50/20 dark:bg-purple-950/20 h-44 flex flex-col items-center justify-center gap-2 animate-pulse text-purple-600 dark:text-purple-400">
+                      <Loader2 className="w-6 h-6 animate-spin" />
+                      <span className="text-xs font-medium">Generating & downloading image to local storage...</span>
+                    </div>
+                  )}
+
+                  {!isGeneratingImage && previewDraft.hero_image_url && (
+                    <div className="relative rounded-lg overflow-hidden border border-zinc-200 dark:border-zinc-800 max-h-48 group bg-zinc-950 flex items-center justify-center">
+                      {imageError ? (
+                        <div className="p-4 text-center space-y-1.5">
+                          <AlertCircle className="w-5 h-5 text-amber-500 mx-auto" />
+                          <p className="text-xs text-zinc-300">
+                            Image failed to render from this URL.
+                          </p>
+                          <div className="flex items-center justify-center gap-2 pt-1">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setImageError(false)}
+                              className="text-[11px] h-6 px-2"
+                            >
+                              Retry
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setIsSettingsOpen(true)}
+                              className="text-[11px] h-6 px-2 text-purple-400"
+                            >
+                              Settings
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <img
+                            src={previewDraft.hero_image_url}
+                            alt={previewDraft.title}
+                            onError={() => setImageError(true)}
+                            className="w-full h-44 object-cover object-center"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPreviewDraft({ ...previewDraft, hero_image_url: undefined });
+                              setImageError(false);
+                            }}
+                            className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 hover:bg-rose-600 text-white transition-colors opacity-0 group-hover:opacity-100"
+                            title="Remove image"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-zinc-500">
+                        Prompt synthesized by Tier 2 AI (stored with article for future regeneration):
+                      </span>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={previewDraft.hero_image_prompt || ''}
+                      onChange={(e) => setPreviewDraft({ ...previewDraft, hero_image_prompt: e.target.value })}
+                      placeholder="Photorealistic cinematic scene description for AI image generation..."
+                      className="w-full px-3 py-2 rounded-lg text-xs font-mono bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between pt-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <ImageProviderSelector
+                        config={providerConfig}
+                        onChange={(cfg) => setProviderConfig(cfg)}
+                        onOpenSettings={() => setIsSettingsOpen(true)}
+                        disabled={isGeneratingImage}
+                      />
+
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={handleGenerateHeroImage}
+                        disabled={isGeneratingImage || !previewDraft.hero_image_prompt}
+                        className="gap-1.5 text-xs text-purple-600 dark:text-purple-400 border-purple-200 dark:border-purple-800 hover:bg-purple-50 dark:hover:bg-purple-950/30"
+                      >
+                        {isGeneratingImage ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>Generating AI Image...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>{previewDraft.hero_image_url ? 'Regenerate AI Hero Image' : 'Generate AI Hero Image'}</span>
+                          </>
+                        )}
+                      </Button>
+                    </div>
+
+                    {imageGenStatus && (
+                      <span className="text-xs text-zinc-500 font-mono">
+                        {imageGenStatus}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
                 {/* Content View: Formatted Preview vs Raw Edit */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
@@ -1136,6 +1476,34 @@ export default function AIStudioPage() {
                       className="w-full p-4 rounded-xl font-mono text-xs leading-relaxed bg-[#141417] text-zinc-100 border border-zinc-800 focus:outline-none focus:ring-2 focus:ring-purple-500 max-h-[380px] overflow-y-auto"
                     />
                   )}
+                </div>
+
+                {/* SEO Metadata */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">
+                      SEO Title
+                    </label>
+                    <input
+                      type="text"
+                      value={previewDraft.seo_title || ''}
+                      onChange={(e) => setPreviewDraft({ ...previewDraft, seo_title: e.target.value })}
+                      placeholder={previewDraft.title}
+                      className="w-full px-3 py-1.5 rounded-lg text-xs bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider">
+                      SEO Meta Description
+                    </label>
+                    <input
+                      type="text"
+                      value={previewDraft.seo_description || ''}
+                      onChange={(e) => setPreviewDraft({ ...previewDraft, seo_description: e.target.value })}
+                      placeholder={previewDraft.excerpt}
+                      className="w-full px-3 py-1.5 rounded-lg text-xs bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                    />
+                  </div>
                 </div>
 
                 {/* Tags & Sources Summary */}
@@ -1245,6 +1613,13 @@ export default function AIStudioPage() {
           )}
         </div>
       )}
+
+      {/* Image Provider Settings Modal */}
+      <ImageProviderSettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        onSaved={(cfg) => setProviderConfig(cfg)}
+      />
     </div>
   );
 }

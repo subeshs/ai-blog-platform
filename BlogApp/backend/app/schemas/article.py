@@ -22,6 +22,7 @@ class ArticleBase(BaseModel):
     content_markdown: str = Field(..., min_length=1)
     hero_image_url: Optional[str] = Field(None, max_length=1024)
     hero_image_alt: Optional[str] = Field(None, max_length=255)
+    hero_image_prompt: Optional[str] = None
     category_id: Optional[int] = None
     seo_title: Optional[str] = Field(None, max_length=255)
     seo_description: Optional[str] = Field(None, max_length=500)
@@ -31,6 +32,7 @@ class ArticleBase(BaseModel):
 class ArticleCreate(ArticleBase):
     status: ArticleStatus = ArticleStatus.DRAFT
     tag_ids: Optional[List[int]] = []
+    tag_names: Optional[List[str]] = []
     sources: Optional[List[SourceCreate]] = []
 
 
@@ -41,9 +43,11 @@ class ArticleUpdate(BaseModel):
     content_markdown: Optional[str] = Field(None, min_length=1)
     hero_image_url: Optional[str] = Field(None, max_length=1024)
     hero_image_alt: Optional[str] = Field(None, max_length=255)
+    hero_image_prompt: Optional[str] = None
     category_id: Optional[int] = None
     status: Optional[ArticleStatus] = None
     tag_ids: Optional[List[int]] = None
+    tag_names: Optional[List[str]] = None
     sources: Optional[List[SourceCreate]] = None
     seo_title: Optional[str] = Field(None, max_length=255)
     seo_description: Optional[str] = Field(None, max_length=500)
@@ -57,6 +61,7 @@ class ArticleListResponse(BaseModel):
     excerpt: Optional[str] = None
     hero_image_url: Optional[str] = None
     hero_image_alt: Optional[str] = None
+    hero_image_prompt: Optional[str] = None
     category: Optional[CategoryResponse] = None
     tags: List[TagResponse] = []
     author: Optional[UserSimple] = None

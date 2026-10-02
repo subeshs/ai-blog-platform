@@ -48,6 +48,7 @@ export interface Article {
   excerpt?: string | null;
   hero_image_url?: string | null;
   hero_image_alt?: string | null;
+  hero_image_prompt?: string | null;
   category?: Category | null;
   tags: Tag[];
   author?: User | null;
@@ -106,6 +107,7 @@ export interface ArticleFormData {
   content_markdown: string;
   hero_image_url?: string;
   hero_image_alt?: string;
+  hero_image_prompt?: string;
   category_id?: number | null;
   tag_ids?: number[];
   status?: ArticleStatus;

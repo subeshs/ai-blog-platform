@@ -123,3 +123,39 @@ async def test_notification_service_fallback():
 
     res3 = await notification_service.notify_article_drafted({"title": "Test Draft", "excerpt": "..."})
     assert res3 is False
+
+
+def test_scheduler_history_and_notifications(client, db_session):
+    """Test /api/scheduler/history and /api/scheduler/notifications endpoints."""
+    from app.models.scheduler import JobExecutionLog
+    from datetime import datetime, timezone
+
+    # Create dummy execution log
+    log = JobExecutionLog(
+        job_name="discover_topics",
+        trigger_type="MANUAL",
+        started_at=datetime.now(timezone.utc),
+        completed_at=datetime.now(timezone.utc),
+        duration_seconds=3,
+        status="SUCCESS",
+        topics_count=5,
+    )
+    db_session.add(log)
+    db_session.commit()
+
+    # Query history
+    hist_res = client.get("/api/scheduler/history?limit=10")
+    assert hist_res.status_code == 200
+    history = hist_res.json()
+    assert len(history) >= 1
+    assert history[0]["status"] == "SUCCESS"
+    assert history[0]["topics_count"] == 5
+
+    # Query notifications
+    notif_res = client.get("/api/scheduler/notifications?limit=10")
+    assert notif_res.status_code == 200
+    notifications = notif_res.json()
+    assert len(notifications) >= 1
+    assert "Topic Discovery Completed" in notifications[0]["title"]
+    assert "5 topics cached" in notifications[0]["message"]
+

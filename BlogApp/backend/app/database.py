@@ -1,7 +1,10 @@
 import os
+import logging
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, declarative_base
 from app.config import settings
+
+logger = logging.getLogger("blog_app.database")
 
 # Configure SQLite vs PostgreSQL connect args
 connect_args = {}
@@ -31,3 +34,35 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def run_migrations():
+    """
+    Run Alembic migrations programmatically up to 'head' on application startup.
+    This provides an industry-standard, fully generic migration pipeline:
+    - On fresh databases, executes all migrations in sequence (001 -> 002 -> ... -> head).
+    - On established databases, checks alembic_version and runs any newly added revisions.
+    """
+    try:
+        from alembic.config import Config
+        from alembic import command
+
+        backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        ini_path = os.path.join(backend_dir, "alembic.ini")
+        if not os.path.exists(ini_path):
+            logger.warning(f"alembic.ini not found at {ini_path}, falling back to metadata.create_all.")
+            Base.metadata.create_all(bind=engine)
+            return
+
+        alembic_cfg = Config(ini_path)
+        alembic_cfg.set_main_option("script_location", os.path.join(backend_dir, "alembic"))
+        alembic_cfg.set_main_option("sqlalchemy.url", db_url)
+
+        logger.info("Executing programmatic Alembic migration: upgrade head...")
+        command.upgrade(alembic_cfg, "head")
+        logger.info("Database schema successfully migrated to latest head revision.")
+    except Exception as e:
+        logger.error(f"Programmatic migration encountered an error: {e}", exc_info=True)
+        Base.metadata.create_all(bind=engine)
+
+

@@ -29,6 +29,25 @@ class FeedService:
         self.headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
         }
+        self.limits = httpx.Limits(max_keepalive_connections=20, max_connections=50)
+        self._client: Optional[httpx.AsyncClient] = None
+
+    def get_client(self) -> httpx.AsyncClient:
+        """Get or initialize the shared pooled AsyncClient."""
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(
+                timeout=self.timeout,
+                headers=self.headers,
+                limits=self.limits,
+                follow_redirects=True,
+            )
+        return self._client
+
+    async def close(self):
+        """Close the persistent client pool cleanly."""
+        if self._client and not self._client.is_closed:
+            await self._client.aclose()
+            self._client = None
 
     async def fetch_google_news(self, query: Optional[str] = None) -> List[Dict[str, Any]]:
         """Fetch trending stories from Google News RSS for any keyword or top stories."""
@@ -40,29 +59,29 @@ class FeedService:
 
         results = []
         try:
-            async with httpx.AsyncClient(timeout=self.timeout, headers=self.headers, follow_redirects=True) as client:
-                res = await client.get(url)
-                if res.status_code == 200:
-                    root = ET.fromstring(res.text)
-                    for item in root.findall(".//item")[:15]:
-                        title = item.findtext("title", "").strip()
-                        link = item.findtext("link", "").strip()
-                        pub_date = item.findtext("pubDate", "")
-                        desc = item.findtext("description", "").strip()
-                        
-                        # Strip HTML tags from description if present
-                        if "<" in desc and ">" in desc:
-                            import re
-                            desc = re.sub(r"<[^>]+>", " ", desc).strip()
+            client = self.get_client()
+            res = await client.get(url)
+            if res.status_code == 200:
+                root = ET.fromstring(res.text)
+                for item in root.findall(".//item")[:15]:
+                    title = item.findtext("title", "").strip()
+                    link = item.findtext("link", "").strip()
+                    pub_date = item.findtext("pubDate", "")
+                    desc = item.findtext("description", "").strip()
+                    
+                    # Strip HTML tags from description if present
+                    if "<" in desc and ">" in desc:
+                        import re
+                        desc = re.sub(r"<[^>]+>", " ", desc).strip()
 
-                        if title and link:
-                            results.append({
-                                "title": title,
-                                "summary": desc[:300] if desc else title,
-                                "source": "Google News",
-                                "source_url": link,
-                                "published_at": pub_date or datetime.now(timezone.utc).isoformat(),
-                            })
+                    if title and link:
+                        results.append({
+                            "title": title,
+                            "summary": desc[:300] if desc else title,
+                            "source": "Google News",
+                            "source_url": link,
+                            "published_at": pub_date or datetime.now(timezone.utc).isoformat(),
+                        })
         except Exception as exc:
             logger.warning("Google News feed fetch failed: %s", exc)
 
@@ -78,23 +97,23 @@ class FeedService:
 
         results = []
         try:
-            async with httpx.AsyncClient(timeout=self.timeout, headers=self.headers) as client:
-                res = await client.get(url)
-                if res.status_code == 200:
-                    data = res.json()
-                    for hit in data.get("hits", [])[:15]:
-                        title = hit.get("title") or hit.get("story_title")
-                        url_link = hit.get("url") or f"https://news.ycombinator.com/item?id={hit.get('objectID')}"
-                        points = hit.get("points") or 0
-                        
-                        if title and url_link:
-                            results.append({
-                                "title": title.strip(),
-                                "summary": f"Hacker News discussion ({points} points, {hit.get('num_comments', 0)} comments).",
-                                "source": "Hacker News",
-                                "source_url": url_link,
-                                "published_at": hit.get("created_at") or datetime.now(timezone.utc).isoformat(),
-                            })
+            client = self.get_client()
+            res = await client.get(url)
+            if res.status_code == 200:
+                data = res.json()
+                for hit in data.get("hits", [])[:15]:
+                    title = hit.get("title") or hit.get("story_title")
+                    url_link = hit.get("url") or f"https://news.ycombinator.com/item?id={hit.get('objectID')}"
+                    points = hit.get("points") or 0
+                    
+                    if title and url_link:
+                        results.append({
+                            "title": title.strip(),
+                            "summary": f"Hacker News discussion ({points} points, {hit.get('num_comments', 0)} comments).",
+                            "source": "Hacker News",
+                            "source_url": url_link,
+                            "published_at": hit.get("created_at") or datetime.now(timezone.utc).isoformat(),
+                        })
         except Exception as exc:
             logger.warning("Hacker News fetch failed: %s", exc)
 
@@ -108,25 +127,25 @@ class FeedService:
 
         results = []
         try:
-            async with httpx.AsyncClient(timeout=self.timeout, headers=self.headers) as client:
-                res = await client.get(url)
-                if res.status_code == 200:
-                    root = ET.fromstring(res.text)
-                    ns = {"atom": "http://www.w3.org/2005/Atom"}
-                    for entry in root.findall("atom:entry", ns):
-                        title = entry.findtext("atom:title", "", ns).replace("\n", " ").strip()
-                        summary = entry.findtext("atom:summary", "", ns).replace("\n", " ").strip()
-                        link = entry.findtext("atom:id", "", ns).strip()
-                        published = entry.findtext("atom:published", "", ns).strip()
+            client = self.get_client()
+            res = await client.get(url)
+            if res.status_code == 200:
+                root = ET.fromstring(res.text)
+                ns = {"atom": "http://www.w3.org/2005/Atom"}
+                for entry in root.findall("atom:entry", ns):
+                    title = entry.findtext("atom:title", "", ns).replace("\n", " ").strip()
+                    summary = entry.findtext("atom:summary", "", ns).replace("\n", " ").strip()
+                    link = entry.findtext("atom:id", "", ns).strip()
+                    published = entry.findtext("atom:published", "", ns).strip()
 
-                        if title and link:
-                            results.append({
-                                "title": title,
-                                "summary": summary[:350] + "..." if len(summary) > 350 else summary,
-                                "source": "arXiv",
-                                "source_url": link,
-                                "published_at": published or datetime.now(timezone.utc).isoformat(),
-                            })
+                    if title and link:
+                        results.append({
+                            "title": title,
+                            "summary": summary[:350] + "..." if len(summary) > 350 else summary,
+                            "source": "arXiv",
+                            "source_url": link,
+                            "published_at": published or datetime.now(timezone.utc).isoformat(),
+                        })
         except Exception as exc:
             logger.warning("arXiv fetch failed: %s", exc)
 
@@ -136,32 +155,32 @@ class FeedService:
         """Fetch stories from an individual RSS/Atom feed."""
         results = []
         try:
-            async with httpx.AsyncClient(timeout=self.timeout, headers=self.headers, follow_redirects=True) as client:
-                res = await client.get(feed_url)
-                if res.status_code == 200:
-                    root = ET.fromstring(res.text)
-                    items = root.findall(".//item") or root.findall(".//{http://www.w3.org/2005/Atom}entry")
-                    for item in items[:8]:
-                        title = item.findtext("title") or item.findtext("{http://www.w3.org/2005/Atom}title") or ""
-                        link = item.findtext("link") or ""
-                        if not link:
-                            link_elem = item.find("{http://www.w3.org/2005/Atom}link")
-                            if link_elem is not None:
-                                link = link_elem.attrib.get("href", "")
+            client = self.get_client()
+            res = await client.get(feed_url)
+            if res.status_code == 200:
+                root = ET.fromstring(res.text)
+                items = root.findall(".//item") or root.findall(".//{http://www.w3.org/2005/Atom}entry")
+                for item in items[:8]:
+                    title = item.findtext("title") or item.findtext("{http://www.w3.org/2005/Atom}title") or ""
+                    link = item.findtext("link") or ""
+                    if not link:
+                        link_elem = item.find("{http://www.w3.org/2005/Atom}link")
+                        if link_elem is not None:
+                            link = link_elem.attrib.get("href", "")
 
-                        desc = item.findtext("description") or item.findtext("{http://www.w3.org/2005/Atom}summary") or ""
-                        if "<" in desc and ">" in desc:
-                            import re
-                            desc = re.sub(r"<[^>]+>", " ", desc).strip()
+                    desc = item.findtext("description") or item.findtext("{http://www.w3.org/2005/Atom}summary") or ""
+                    if "<" in desc and ">" in desc:
+                        import re
+                        desc = re.sub(r"<[^>]+>", " ", desc).strip()
 
-                        if title.strip() and link.strip():
-                            results.append({
-                                "title": title.strip(),
-                                "summary": desc[:300].strip() if desc else title.strip(),
-                                "source": source_name,
-                                "source_url": link.strip(),
-                                "published_at": datetime.now(timezone.utc).isoformat(),
-                            })
+                    if title.strip() and link.strip():
+                        results.append({
+                            "title": title.strip(),
+                            "summary": desc[:300].strip() if desc else title.strip(),
+                            "source": source_name,
+                            "source_url": link.strip(),
+                            "published_at": datetime.now(timezone.utc).isoformat(),
+                        })
         except Exception as exc:
             logger.warning("RSS fetch failed for %s (%s): %s", source_name, feed_url, exc)
 

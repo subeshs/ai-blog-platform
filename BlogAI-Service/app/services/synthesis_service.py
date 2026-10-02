@@ -86,19 +86,30 @@ class SynthesisService:
                     "url": doc.get("url"),
                 })
 
-        # 6. Build Article payload
+        # 6. Hero image starts empty so external scraped thumbnails are not used.
+        # Hero image is populated exclusively via on-demand AI generation.
+        hero_image_url = None
+
+        suggested_tags = synthesis_result.get("suggested_tags", [])
+
+        # 7. Build Article payload
         article_payload = {
             "title": synthesis_result.get("title") or topic_title,
             "excerpt": synthesis_result.get("excerpt"),
             "content_markdown": synthesis_result.get("content_markdown"),
-            "suggested_tags": synthesis_result.get("suggested_tags", []),
+            "suggested_tags": suggested_tags,
+            "tag_names": suggested_tags,
+            "hero_image_url": hero_image_url,
+            "hero_image_prompt": synthesis_result.get("hero_image_prompt"),
+            "seo_title": synthesis_result.get("seo_title"),
+            "seo_description": synthesis_result.get("seo_description"),
             "category_id": category_id,
             "category_name": category_name or "General",
             "sources": sources_payload,
             "status": "AI_DRAFT",
         }
 
-        # 7. Preview or Auto-Save
+        # 8. Preview or Auto-Save
         if not auto_save:
             if event_callback:
                 await event_callback("preview", {

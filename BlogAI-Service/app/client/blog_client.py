@@ -56,7 +56,20 @@ class BlogClient:
                 return []
 
     async def get_existing_articles(self, limit: int = 100) -> List[Dict[str, Any]]:
-        """Fetch existing published and draft articles for deduplication checking."""
+        """Fetch existing published, draft, and AI-draft articles for true deduplication checking."""
+        # First attempt: query admin endpoint to capture DRAFT, AI_DRAFT, and PUBLISHED
+        try:
+            headers = await self._get_auth_headers()
+            url = f"{self.base_url}/admin/articles?page=1&page_size={limit}"
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                res = await client.get(url, headers=headers)
+                if res.status_code == 200:
+                    data = res.json()
+                    return data.get("items", [])
+        except Exception as exc:
+            logger.debug("Could not fetch admin articles for deduplication, trying public fallback: %s", exc)
+
+        # Fallback: query public articles endpoint
         url = f"{self.base_url}/articles?page=1&page_size={limit}"
         async with httpx.AsyncClient(timeout=10.0) as client:
             try:

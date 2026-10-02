@@ -1,4 +1,6 @@
 import time
+import asyncio
+import logging
 import argparse
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Any
@@ -10,6 +12,8 @@ from app.services.scoring_service import scoring_service
 from app.services.notification_service import notification_service
 from app.client.blog_client import blog_client
 from jobs.base import BaseJob, JobResult
+
+logger = logging.getLogger("blog_ai_service.jobs.discover_topics")
 
 
 class DiscoverTopicsJob(BaseJob):
@@ -69,9 +73,23 @@ class DiscoverTopicsJob(BaseJob):
             total_discovered = 0
             all_cached_topics = []
 
-            # 3. Process each keyword
-            for kw in keywords:
-                raw_items = await feed_service.aggregate_all(kw)
+            # 3. Fetch feeds for all keywords concurrently with bounded concurrency
+            semaphore = asyncio.Semaphore(3)
+
+            async def _fetch_for_keyword(k: str):
+                async with semaphore:
+                    items = await feed_service.aggregate_all(k)
+                    return k, items
+
+            fetch_tasks = [_fetch_for_keyword(k) for k in keywords]
+            fetch_results = await asyncio.gather(*fetch_tasks, return_exceptions=True)
+
+            # Persist and score results sequentially to ensure DB consistency
+            for res_item in fetch_results:
+                if isinstance(res_item, Exception):
+                    logger.warning("Feed fetch error for keyword: %s", res_item)
+                    continue
+                kw, raw_items = res_item
                 cached = scoring_service.rank_and_cache(
                     raw_items=raw_items,
                     existing_articles=existing_articles,

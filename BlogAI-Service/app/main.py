@@ -7,7 +7,9 @@ from app.config import settings
 from app.database import init_db
 from app.routers.agent import router as agent_router
 from app.routers.scheduler import router as scheduler_router
+from app.routers.image import router as image_router
 from app.scheduler.manager import scheduler_manager
+from app.services.feed_service import feed_service
 from app.logger import setup_logging
 
 setup_logging()
@@ -24,6 +26,8 @@ async def lifespan(app: FastAPI):
     yield
     logger.info("Shutting down in-process autonomous scheduler...")
     scheduler_manager.shutdown()
+    logger.info("Closing feed service persistent connections...")
+    await feed_service.close()
     logger.info("BlogAI-Service shutting down.")
 
 
@@ -43,8 +47,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+import os
+from fastapi.staticfiles import StaticFiles
+
+uploads_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "uploads"))
+os.makedirs(os.path.join(uploads_dir, "hero_images"), exist_ok=True)
+app.mount("/uploads", StaticFiles(directory=uploads_dir), name="uploads")
+
 app.include_router(agent_router)
 app.include_router(scheduler_router)
+app.include_router(image_router)
 
 
 @app.get("/health")

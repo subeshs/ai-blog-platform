@@ -24,5 +24,5 @@ def get_db():
 
 def init_db():
     from app.models.topic import CachedTopic
-    from app.models.scheduler import SchedulerConfig
+    from app.models.scheduler import SchedulerConfig, JobExecutionLog
     Base.metadata.create_all(bind=engine)

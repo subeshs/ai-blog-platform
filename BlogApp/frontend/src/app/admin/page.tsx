@@ -1,4 +1,6 @@
-import React from 'react';
+'use client';
+
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
 import { formatDate } from '@/lib/utils';
@@ -15,12 +17,11 @@ import {
   PlusCircle,
   ArrowRight,
   Edit,
+  Loader2,
 } from 'lucide-react';
 
-export const revalidate = 0; // Dynamic admin dashboard
-
-export default async function AdminDashboardPage() {
-  let stats = {
+export default function AdminDashboardPage() {
+  const [stats, setStats] = useState({
     total_articles: 0,
     published_articles: 0,
     draft_articles: 0,
@@ -28,19 +29,28 @@ export default async function AdminDashboardPage() {
     total_categories: 0,
     total_tags: 0,
     total_users: 0,
-  };
-  let recentArticles: any[] = [];
+  });
+  const [recentArticles, setRecentArticles] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
 
-  try {
-    const [statsRes, articlesRes] = await Promise.all([
-      api.admin.getStats(),
-      api.admin.getArticles({ page: 1, page_size: 5 }),
-    ]);
-    stats = statsRes;
-    recentArticles = articlesRes.items || [];
-  } catch (error) {
-    console.error('Failed to load admin stats:', error);
-  }
+  useEffect(() => {
+    async function loadDashboardData() {
+      setLoading(true);
+      try {
+        const [statsRes, articlesRes] = await Promise.all([
+          api.admin.getStats(),
+          api.admin.getArticles({ page: 1, page_size: 5 }),
+        ]);
+        setStats(statsRes);
+        setRecentArticles(articlesRes.items || []);
+      } catch (error) {
+        console.error('Failed to load admin stats:', error);
+      } finally {
+        setLoading(false);
+      }
+    }
+    loadDashboardData();
+  }, []);
 
   const statCards = [
     {

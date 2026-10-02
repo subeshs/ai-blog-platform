@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 
 from app.config import settings
-from app.database import engine, Base
+from app.database import engine, Base, run_migrations
 import app.models  # Ensure all models are registered
 from app.routers import (
     articles_router,
@@ -28,9 +28,9 @@ logger = logging.getLogger("blog_app")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: Create tables if not existing
-    logger.info("Initializing database schema...")
-    Base.metadata.create_all(bind=engine)
+    # Startup: Run programmatic Alembic migrations up to head
+    logger.info("Initializing database schema via Alembic migrations...")
+    run_migrations()
     logger.info("Database schema initialized.")
     yield
     logger.info("Application shutdown.")

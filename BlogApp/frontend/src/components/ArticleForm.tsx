@@ -17,7 +17,20 @@ import {
   ChevronUp,
   Image as ImageIcon,
   Sparkles,
+  Loader2,
+  Settings,
+  AlertCircle,
+  HardDrive,
 } from 'lucide-react';
+import { ImageProviderSettingsModal } from './ImageProviderSettingsModal';
+import { ImageProviderSelector } from './ImageProviderSelector';
+import {
+  getImageProviderConfig,
+  getActiveApiKey,
+  getActiveModel,
+  PROVIDER_METADATA,
+  ImageProviderConfig,
+} from '@/lib/image-provider-config';
 
 interface ArticleFormProps {
   initialArticle?: ArticleDetail;
@@ -35,6 +48,12 @@ export function ArticleForm({ initialArticle, isEditing = false }: ArticleFormPr
   );
   const [heroImageUrl, setHeroImageUrl] = useState(initialArticle?.hero_image_url || '');
   const [heroImageAlt, setHeroImageAlt] = useState(initialArticle?.hero_image_alt || '');
+  const [heroImagePrompt, setHeroImagePrompt] = useState(initialArticle?.hero_image_prompt || '');
+  const [isGeneratingImage, setIsGeneratingImage] = useState(false);
+  const [imageGenStatus, setImageGenStatus] = useState<string | null>(null);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [providerConfig, setProviderConfig] = useState<ImageProviderConfig>(getImageProviderConfig());
+  const [imageError, setImageError] = useState(false);
   const [categoryId, setCategoryId] = useState<number | ''>(
     initialArticle?.category?.id || ''
   );
@@ -90,6 +109,68 @@ export function ArticleForm({ initialArticle, isEditing = false }: ArticleFormPr
     }
   };
 
+  const handleGenerateHeroImage = async () => {
+    const promptToUse = heroImagePrompt.trim() || title.trim();
+    if (!promptToUse) {
+      setErrorMessage('Please provide a title or hero image prompt first.');
+      return;
+    }
+
+    const currentKey = getActiveApiKey(providerConfig);
+    if (!currentKey && providerConfig.provider !== 'pollinations') {
+      setIsSettingsOpen(true);
+      setImageGenStatus(
+        `Please configure your ${PROVIDER_METADATA[providerConfig.provider].name} API key first.`
+      );
+      return;
+    }
+
+    setIsGeneratingImage(true);
+    setImageError(false);
+    const meta = PROVIDER_METADATA[providerConfig.provider];
+    setImageGenStatus(`Synthesizing with ${meta.badge}...`);
+
+    try {
+      const aiUrl = process.env.NEXT_PUBLIC_AI_SERVICE_URL || 'http://localhost:8001';
+      const res = await fetch(`${aiUrl}/api/generate-image`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: promptToUse,
+          provider: providerConfig.provider,
+          api_key: currentKey || undefined,
+          model: getActiveModel(providerConfig),
+          save_local: providerConfig.saveLocal,
+          article_title: title.trim() || 'article',
+          width: 1200,
+          height: 630,
+        }),
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || `Failed to generate image (${res.status})`);
+      }
+
+      const data = await res.json();
+      if (data.image_url) {
+        setHeroImageUrl(data.image_url);
+        setImageError(false);
+        if (!heroImagePrompt && data.prompt) {
+          setHeroImagePrompt(data.prompt);
+        }
+        setImageGenStatus(
+          `Image ready via ${data.provider}${data.is_local ? ' (Saved to Server Media 💾)' : ''}`
+        );
+      }
+    } catch (err: any) {
+      setImageGenStatus(err.message || 'Image generation failed.');
+    } finally {
+      setIsGeneratingImage(false);
+      setTimeout(() => setImageGenStatus(null), 5000);
+    }
+  };
+
   const handleSubmit = async (targetStatus: 'DRAFT' | 'PUBLISHED') => {
     if (!title.trim()) {
       setErrorMessage('Please provide an article title.');
@@ -110,6 +191,7 @@ export function ArticleForm({ initialArticle, isEditing = false }: ArticleFormPr
       content_markdown: contentMarkdown,
       hero_image_url: heroImageUrl.trim() || undefined,
       hero_image_alt: heroImageAlt.trim() || undefined,
+      hero_image_prompt: heroImagePrompt.trim() || undefined,
       category_id: categoryId === '' ? null : Number(categoryId),
       tag_ids: selectedTagIds,
       status: targetStatus,
@@ -257,15 +339,127 @@ export function ArticleForm({ initialArticle, isEditing = false }: ArticleFormPr
             />
           </div>
 
-          {heroImageUrl && (
+          {/* AI Image Generation Prompt & Action */}
+          <div className="space-y-2 pt-1 border-t border-zinc-200 dark:border-zinc-800">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-zinc-600 dark:text-zinc-400 uppercase tracking-wider">
+                AI Hero Image Prompt
+              </label>
+              <div className="flex items-center gap-2 flex-wrap">
+                <ImageProviderSelector
+                  config={providerConfig}
+                  onChange={(cfg) => setProviderConfig(cfg)}
+                  onOpenSettings={() => setIsSettingsOpen(true)}
+                  disabled={isGeneratingImage}
+                />
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={handleGenerateHeroImage}
+                  disabled={isGeneratingImage || (!heroImagePrompt.trim() && !title.trim())}
+                  className="gap-1.5 text-xs text-purple-600 dark:text-purple-400 border-purple-200 dark:border-purple-800 hover:bg-purple-50 dark:hover:bg-purple-950/30"
+                >
+                  {isGeneratingImage ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Generating Image...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>{heroImageUrl ? 'Regenerate AI Hero Image' : 'Generate AI Hero Image'}</span>
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+            <textarea
+              rows={2}
+              value={heroImagePrompt}
+              onChange={(e) => setHeroImagePrompt(e.target.value)}
+              placeholder="Photorealistic cinematic scene description for AI image generation..."
+              className="w-full px-3 py-2 rounded-lg text-xs font-mono bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-purple-500"
+            />
+            {imageGenStatus && (
+              <span className="text-xs text-zinc-500 font-mono block">
+                {imageGenStatus}
+              </span>
+            )}
+          </div>
+
+          {/* Image Loading State */}
+          {isGeneratingImage && (
             <div className="pt-2">
               <span className="text-xs text-zinc-500 block mb-1">Image Preview:</span>
-              <div className="relative w-full sm:w-64 h-36 rounded-xl overflow-hidden border border-zinc-300 dark:border-zinc-700">
-                <img
-                  src={heroImageUrl}
-                  alt={heroImageAlt || 'Preview'}
-                  className="w-full h-full object-cover"
-                />
+              <div className="relative w-full sm:w-80 h-44 rounded-xl overflow-hidden border border-purple-300 dark:border-purple-900 bg-purple-50/30 dark:bg-purple-950/30 flex flex-col items-center justify-center gap-2 animate-pulse text-purple-600 dark:text-purple-400">
+                <Loader2 className="w-6 h-6 animate-spin" />
+                <span className="text-xs font-medium">Synthesizing image & persisting to storage...</span>
+              </div>
+            </div>
+          )}
+
+          {/* Image Preview */}
+          {!isGeneratingImage && heroImageUrl && (
+            <div className="pt-2 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-zinc-500 block">Image Preview:</span>
+                <div className="flex items-center gap-2.5">
+                  {heroImageUrl.includes('/uploads/hero_images/') && (
+                    <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                      <HardDrive className="w-3 h-3" /> Saved to Server Storage
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHeroImageUrl('');
+                      setImageError(false);
+                    }}
+                    className="text-[11px] text-rose-500 hover:underline"
+                  >
+                    Clear Image
+                  </button>
+                </div>
+              </div>
+
+              <div className="relative w-full sm:w-80 h-44 rounded-xl overflow-hidden border border-zinc-300 dark:border-zinc-700 bg-zinc-950 flex items-center justify-center">
+                {imageError ? (
+                  <div className="p-4 text-center space-y-2">
+                    <AlertCircle className="w-6 h-6 text-amber-500 mx-auto" />
+                    <p className="text-xs text-zinc-300">
+                      Preview image could not be loaded.
+                    </p>
+                    <div className="flex items-center justify-center gap-2 pt-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setImageError(false)}
+                        className="text-[11px] h-7 px-2.5"
+                      >
+                        Retry
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setIsSettingsOpen(true)}
+                        className="text-[11px] h-7 px-2.5 text-purple-400"
+                      >
+                        Settings
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <img
+                    src={heroImageUrl}
+                    alt={heroImageAlt || 'Hero Image Preview'}
+                    onError={() => setImageError(true)}
+                    className="w-full h-full object-cover"
+                  />
+                )}
               </div>
             </div>
           )}
@@ -438,6 +632,12 @@ export function ArticleForm({ initialArticle, isEditing = false }: ArticleFormPr
           </Button>
         </div>
       </div>
+
+      <ImageProviderSettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        onSaved={(cfg) => setProviderConfig(cfg)}
+      />
     </div>
   );
 }

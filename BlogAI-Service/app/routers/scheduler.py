@@ -44,3 +44,16 @@ async def trigger_scheduler_now():
     """Trigger an immediate out-of-band discovery run."""
     return scheduler_manager.trigger_now()
 
+
+@router.get("/history")
+def get_scheduler_history(limit: int = 20, db: Session = Depends(get_db)):
+    """Get recent execution audit logs for autonomous discovery runs."""
+    return scheduler_manager.get_history(limit=limit, db=db)
+
+
+@router.get("/notifications")
+def get_scheduler_notifications(limit: int = 10, db: Session = Depends(get_db)):
+    """Get recent in-app notification alerts for the admin dashboard/studio."""
+    return scheduler_manager.get_notifications(limit=limit, db=db)
+
+

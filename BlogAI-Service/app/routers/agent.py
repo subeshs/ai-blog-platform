@@ -52,6 +52,11 @@ class SaveDraftRequest(BaseModel):
     category_id: Optional[int] = None
     sources: List[dict] = Field(default_factory=list)
     status: str = Field("AI_DRAFT")
+    hero_image_url: Optional[str] = None
+    hero_image_prompt: Optional[str] = None
+    seo_title: Optional[str] = None
+    seo_description: Optional[str] = None
+    tag_names: Optional[List[str]] = Field(default_factory=list)
 
 
 async def _run_discovery_job(query: Optional[str], db: Session):
@@ -132,8 +137,22 @@ async def discover_topics(
     existing_articles = await blog_client.get_existing_articles()
     all_cached = []
 
-    for kw in target_kws:
-        raw_items = await feed_service.aggregate_all(kw)
+    # Fetch feeds concurrently across keywords
+    semaphore = asyncio.Semaphore(3)
+
+    async def _fetch_kw(k: Optional[str]):
+        async with semaphore:
+            items = await feed_service.aggregate_all(k)
+            return k, items
+
+    kw_tasks = [_fetch_kw(k) for k in target_kws]
+    kw_results = await asyncio.gather(*kw_tasks, return_exceptions=True)
+
+    for item in kw_results:
+        if isinstance(item, Exception):
+            logger.warning("Error fetching feeds: %s", item)
+            continue
+        kw, raw_items = item
         cached = scoring_service.rank_and_cache(raw_items, existing_articles, kw, db)
         all_cached.extend(cached)
 
@@ -215,6 +234,11 @@ async def save_draft_to_blogapp(payload: SaveDraftRequest):
         "category_id": payload.category_id,
         "sources": payload.sources,
         "status": "AI_DRAFT",
+        "hero_image_url": payload.hero_image_url,
+        "hero_image_prompt": payload.hero_image_prompt,
+        "seo_title": payload.seo_title,
+        "seo_description": payload.seo_description,
+        "tag_names": payload.tag_names,
     }
     try:
         created = await blog_client.create_article(article_data)
