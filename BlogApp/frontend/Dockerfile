@@ -22,6 +22,7 @@ FROM base AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
+RUN mkdir -p public
 
 # Set environment variables for build
 ARG NEXT_PUBLIC_API_URL=""

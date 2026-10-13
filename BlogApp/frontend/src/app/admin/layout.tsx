@@ -111,8 +111,15 @@ export default function AdminLayout({
       if (!isComponentMounted) return;
       try {
         const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
-        const wsBase = AI_SERVICE_URL.replace(/^http/, 'ws') + '/ws/notifications';
-        const wsUrl = token ? `${wsBase}?token=${encodeURIComponent(token)}` : wsBase;
+        let wsUrl: string;
+        if (AI_SERVICE_URL.startsWith('http://') || AI_SERVICE_URL.startsWith('https://')) {
+          const wsBase = AI_SERVICE_URL.replace(/^http/, 'ws') + '/ws/notifications';
+          wsUrl = token ? `${wsBase}?token=${encodeURIComponent(token)}` : wsBase;
+        } else {
+          const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+          const wsBase = `${proto}//${window.location.host}/ws/notifications`;
+          wsUrl = token ? `${wsBase}?token=${encodeURIComponent(token)}` : wsBase;
+        }
         ws = new WebSocket(wsUrl);
 
         ws.onopen = () => {
