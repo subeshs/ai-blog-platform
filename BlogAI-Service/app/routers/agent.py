@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.config import settings
 from app.services.feed_service import feed_service
 from app.services.scoring_service import scoring_service
 from app.services.synthesis_service import synthesis_service
@@ -242,6 +243,12 @@ async def save_draft_to_blogapp(payload: SaveDraftRequest):
     }
     try:
         created = await blog_client.create_article(article_data)
+        # Dispatch Telegram review notification
+        try:
+            from app.services.notification_service import notification_service
+            await notification_service.notify_article_drafted(created)
+        except Exception as n_err:
+            logger.warning("Could not dispatch Telegram review notification: %s", n_err)
         return created
     except Exception as exc:
         logger.error("Failed to save draft to BlogApp: %s", exc)
@@ -249,3 +256,98 @@ async def save_draft_to_blogapp(payload: SaveDraftRequest):
             status_code=502,
             detail=f"Failed to save draft to BlogApp: {str(exc)}",
         )
+
+
+class TelegramConfigRequest(BaseModel):
+    bot_token: Optional[str] = None
+    chat_id: Optional[str] = None
+
+
+@router.get("/telegram/status")
+async def get_telegram_bot_status():
+    """Check Telegram bot status, configuration, and connectivity."""
+    from app.services.telegram_bot_service import telegram_bot_service
+
+    token = telegram_bot_service.bot_token
+    chat_id = telegram_bot_service.chat_id
+    masked_token = f"{token[:6]}...{token[-4:]}" if len(token) > 10 else ("configured" if token else "not_set")
+
+    return {
+        "is_configured": bool(token and chat_id),
+        "token_set": bool(token),
+        "masked_token": masked_token,
+        "is_bot_enabled": settings.TELEGRAM_BOT_ENABLED,
+        "is_polling_active": telegram_bot_service._running,
+        "chat_id_set": bool(chat_id),
+        "chat_id": chat_id if chat_id else None,
+        "frontend_url": settings.FRONTEND_URL,
+    }
+
+
+@router.post("/telegram/config")
+async def update_telegram_config(payload: TelegramConfigRequest):
+    """Dynamically update Telegram token or Chat ID in memory and .env file."""
+    import os
+    env_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".env"))
+
+    lines = []
+    if os.path.exists(env_path):
+        with open(env_path, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+
+    token_written = False
+    chat_id_written = False
+    new_lines = []
+
+    for line in lines:
+        if payload.bot_token is not None and line.strip().startswith("TELEGRAM_BOT_TOKEN="):
+            new_lines.append(f"TELEGRAM_BOT_TOKEN={payload.bot_token.strip()}\n")
+            token_written = True
+        elif payload.chat_id is not None and line.strip().startswith("TELEGRAM_CHAT_ID="):
+            new_lines.append(f"TELEGRAM_CHAT_ID={payload.chat_id.strip()}\n")
+            chat_id_written = True
+        else:
+            new_lines.append(line)
+
+    if payload.bot_token is not None and not token_written:
+        new_lines.append(f"TELEGRAM_BOT_TOKEN={payload.bot_token.strip()}\n")
+    if payload.chat_id is not None and not chat_id_written:
+        new_lines.append(f"TELEGRAM_CHAT_ID={payload.chat_id.strip()}\n")
+
+    with open(env_path, "w", encoding="utf-8") as f:
+        f.writelines(new_lines)
+
+    # Reload in settings
+    settings.reload_env()
+
+    from app.services.telegram_bot_service import telegram_bot_service
+    if not telegram_bot_service._running:
+        await telegram_bot_service.start()
+
+    return {
+        "status": "success",
+        "bot_token_set": bool(payload.bot_token or settings.TELEGRAM_BOT_TOKEN),
+        "chat_id_set": bool(payload.chat_id or settings.TELEGRAM_CHAT_ID),
+        "is_polling_active": telegram_bot_service._running,
+    }
+
+
+@router.post("/telegram/review/{article_id}")
+async def send_article_to_telegram_for_review(article_id: int):
+    """
+    Manually dispatch a Telegram Editorial Review card for an article by ID.
+    Useful for re-reviewing or sending an existing draft to Telegram.
+    """
+    article = await blog_client.get_article(article_id)
+    if not article:
+        raise HTTPException(status_code=404, detail=f"Article #{article_id} not found in BlogApp")
+
+    from app.services.notification_service import notification_service
+    sent = await notification_service.notify_article_drafted(article)
+    return {
+        "status": "dispatched" if sent else "skipped_or_not_configured",
+        "article_id": article_id,
+        "title": article.get("title"),
+        "telegram_configured": notification_service.is_telegram_configured,
+    }
+

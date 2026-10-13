@@ -127,6 +127,10 @@ class ScoringService:
         # Purge existing cached topics for this query key
         db.query(CachedTopic).filter(CachedTopic.query_keyword == query_key).delete()
 
+        # Automatic Housekeeping: purge stale cached topics older than 24 hours
+        stale_cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+        db.query(CachedTopic).filter(CachedTopic.cached_at < stale_cutoff).delete()
+
         # Insert new cached topics
         now = datetime.now(timezone.utc)
         saved_topics = []
@@ -173,7 +177,7 @@ class ScoringService:
         cached = (
             db.query(CachedTopic)
             .filter(*query_filter)
-            .order_by(CachedTopic.score.desc())
+            .order_by(CachedTopic.score.desc(), CachedTopic.discovered_at.desc())
             .limit(limit)
             .all()
         )

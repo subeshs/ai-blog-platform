@@ -37,9 +37,18 @@ class SchedulerEngine:
             self._is_running = False
             logger.info("SchedulerEngine shut down.")
 
-    def schedule_discovery(self, job_func: Callable, interval_minutes: int):
-        """Register or update the recurring discovery job."""
-        trigger = IntervalTrigger(minutes=max(5, interval_minutes))
+    def schedule_discovery(
+        self,
+        job_func: Callable,
+        interval_minutes: int,
+        start_date: Optional[datetime] = None,
+    ):
+        """Register or update the recurring discovery job with optional start_date."""
+        trigger_kwargs = {"minutes": max(5, interval_minutes)}
+        if start_date:
+            trigger_kwargs["start_date"] = start_date
+
+        trigger = IntervalTrigger(**trigger_kwargs)
         self._scheduler.add_job(
             job_func,
             trigger=trigger,

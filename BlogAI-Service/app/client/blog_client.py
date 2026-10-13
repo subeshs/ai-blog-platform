@@ -55,12 +55,22 @@ class BlogClient:
                 logger.warning("Could not fetch categories from BlogApp: %s", exc)
                 return []
 
-    async def get_existing_articles(self, limit: int = 100) -> List[Dict[str, Any]]:
+    async def get_existing_articles(self, limit: int = 300) -> List[Dict[str, Any]]:
         """Fetch existing published, draft, and AI-draft articles for true deduplication checking."""
-        # First attempt: query admin endpoint to capture DRAFT, AI_DRAFT, and PUBLISHED
+        # 1. Primary fast attempt: query ultra-lightweight /articles/titles (sub-5ms)
+        try:
+            url = f"{self.base_url}/articles/titles?limit={limit}"
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                res = await client.get(url)
+                if res.status_code == 200:
+                    return res.json()
+        except Exception as exc:
+            logger.debug("Fast titles endpoint failed, trying admin/public fallback: %s", exc)
+
+        # 2. Secondary attempt: query admin endpoint to capture DRAFT, AI_DRAFT, and PUBLISHED
         try:
             headers = await self._get_auth_headers()
-            url = f"{self.base_url}/admin/articles?page=1&page_size={limit}"
+            url = f"{self.base_url}/admin/articles?page=1&page_size={min(limit, 100)}"
             async with httpx.AsyncClient(timeout=10.0) as client:
                 res = await client.get(url, headers=headers)
                 if res.status_code == 200:
@@ -103,6 +113,78 @@ class BlogClient:
             res.raise_for_status()
             logger.info("Successfully created AI_DRAFT article: %s", article_payload.get("title"))
             return res.json()
+
+    async def get_article(self, article_id: int) -> Optional[Dict[str, Any]]:
+        """Retrieve full article details by ID."""
+        url = f"{self.base_url}/admin/articles/{article_id}"
+        headers = await self._get_auth_headers()
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            res = await client.get(url, headers=headers)
+            if res.status_code == 401:
+                await self.authenticate()
+                headers = await self._get_auth_headers()
+                res = await client.get(url, headers=headers)
+            if res.status_code == 404:
+                return None
+            res.raise_for_status()
+            return res.json()
+
+    async def get_pending_drafts(self, limit: int = 5) -> List[Dict[str, Any]]:
+        """Fetch pending AI_DRAFT articles awaiting editorial approval."""
+        url = f"{self.base_url}/admin/articles?status=AI_DRAFT&page=1&page_size={limit}"
+        headers = await self._get_auth_headers()
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            res = await client.get(url, headers=headers)
+            if res.status_code == 401:
+                await self.authenticate()
+                headers = await self._get_auth_headers()
+                res = await client.get(url, headers=headers)
+            if res.is_success:
+                data = res.json()
+                return data.get("items", [])
+            return []
+
+    async def publish_article(self, article_id: int) -> Dict[str, Any]:
+        """Approve and publish an article immediately via the admin publish endpoint."""
+        url = f"{self.base_url}/admin/articles/{article_id}/publish"
+        headers = await self._get_auth_headers()
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            res = await client.post(url, headers=headers)
+            if res.status_code == 401:
+                await self.authenticate()
+                headers = await self._get_auth_headers()
+                res = await client.post(url, headers=headers)
+            res.raise_for_status()
+            logger.info("Successfully published article id=%d via BlogClient", article_id)
+            return res.json()
+
+    async def archive_article(self, article_id: int) -> Dict[str, Any]:
+        """Reject and archive an article."""
+        url = f"{self.base_url}/admin/articles/{article_id}/archive"
+        headers = await self._get_auth_headers()
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            res = await client.post(url, headers=headers)
+            if res.status_code == 401:
+                await self.authenticate()
+                headers = await self._get_auth_headers()
+                res = await client.post(url, headers=headers)
+            res.raise_for_status()
+            logger.info("Successfully archived article id=%d via BlogClient", article_id)
+            return res.json()
+
+    async def get_stats(self) -> Dict[str, Any]:
+        """Fetch high-level dashboard and content stats."""
+        url = f"{self.base_url}/admin/stats"
+        headers = await self._get_auth_headers()
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            res = await client.get(url, headers=headers)
+            if res.status_code == 401:
+                await self.authenticate()
+                headers = await self._get_auth_headers()
+                res = await client.get(url, headers=headers)
+            if res.is_success:
+                return res.json()
+            return {}
 
 
 blog_client = BlogClient()

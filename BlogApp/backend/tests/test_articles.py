@@ -175,3 +175,26 @@ def test_get_articles_archive(client, db_session):
     years = [item["year"] for item in data]
     assert 2026 in years
     assert 2025 in years
+
+
+def test_get_article_titles(client, db_session):
+    cat = db_session.query(Category).first()
+    author = db_session.query(User).first()
+    art = Article(
+        title="Lightweight Title Post",
+        slug="lightweight-title-post",
+        content_markdown="Full body markdown",
+        status=ArticleStatus.PUBLISHED,
+        category_id=cat.id,
+        author_id=author.id,
+    )
+    db_session.add(art)
+    db_session.commit()
+
+    res = client.get("/api/articles/titles?limit=10")
+    assert res.status_code == 200
+    data = res.json()
+    assert isinstance(data, list)
+    assert any(item["slug"] == "lightweight-title-post" for item in data)
+    assert "content_markdown" not in data[0]
+

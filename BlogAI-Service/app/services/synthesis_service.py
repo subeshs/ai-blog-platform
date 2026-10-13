@@ -29,6 +29,7 @@ class SynthesisService:
         category_name: Optional[str] = None,
         event_callback=None,
         auto_save: bool = False,
+        telegram_chat_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Execute full pipeline with optional event callback for SSE streaming updates.
@@ -123,6 +124,13 @@ class SynthesisService:
             await event_callback("saving", {"message": "Submitting article to BlogApp with status='AI_DRAFT'..."})
 
         created_article = await self.blog_client.create_article(article_payload)
+
+        # Dispatch Telegram Editorial Review card
+        try:
+            from app.services.notification_service import notification_service
+            await notification_service.notify_article_drafted(created_article, chat_id=telegram_chat_id)
+        except Exception as n_err:
+            logger.warning("Could not dispatch Telegram review notification: %s", n_err)
 
         if event_callback:
             await event_callback("completed", {

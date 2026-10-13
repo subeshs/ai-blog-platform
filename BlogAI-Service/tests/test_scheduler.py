@@ -114,15 +114,16 @@ def test_scheduler_api_endpoints(client):
 @pytest.mark.asyncio
 async def test_notification_service_fallback():
     """Test notification_service handles missing Telegram keys gracefully."""
-    # Ensure without credentials it returns False without raising exceptions
-    res1 = await notification_service.send_message("Test message")
-    assert res1 is False
+    with patch("app.services.notification_service.get_env_dynamic", return_value=""):
+        # Ensure without credentials it returns False without raising exceptions
+        res1 = await notification_service.send_message("Test message")
+        assert res1 is False
 
-    res2 = await notification_service.notify_topics_discovered("AI", [{"title": "Test", "score": 90}])
-    assert res2 is False
+        res2 = await notification_service.notify_topics_discovered("AI", [{"title": "Test", "score": 90}])
+        assert res2 is False
 
-    res3 = await notification_service.notify_article_drafted({"title": "Test Draft", "excerpt": "..."})
-    assert res3 is False
+        res3 = await notification_service.notify_article_drafted({"title": "Test Draft", "excerpt": "..."})
+        assert res3 is False
 
 
 def test_scheduler_history_and_notifications(client, db_session):

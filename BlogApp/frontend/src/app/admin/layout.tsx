@@ -17,7 +17,7 @@ import {
   Bell,
   CheckCheck,
 } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { cn, formatLocalTime } from '@/lib/utils';
 import { api } from '@/lib/api';
 import { User } from '@/types';
 
@@ -47,24 +47,140 @@ export default function AdminLayout({
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [showNotifications, setShowNotifications] = useState<boolean>(false);
 
+  const NOTIFS_CLEARED_KEY = 'admin_notifications_cleared_at';
+  const NOTIFS_VIEWED_KEY = 'admin_notifications_viewed_at';
+
   const fetchNotifications = async () => {
     try {
       const res = await fetch(`${AI_SERVICE_URL}/api/scheduler/notifications?limit=8`);
       if (res.ok) {
         const data: AdminNotification[] = await res.json();
-        setNotifications(data);
-        // Only count notifications from the last 24h as active unread if not viewed
-        setUnreadCount(data.length);
+        
+        // Filter out any notification prior to client-cleared timestamp
+        const clearedAtStr = typeof window !== 'undefined' ? localStorage.getItem(NOTIFS_CLEARED_KEY) : null;
+        const clearedAt = clearedAtStr ? new Date(clearedAtStr).getTime() : 0;
+        
+        const active = data.filter((n) => {
+          if (!clearedAt) return true;
+          return new Date(n.timestamp).getTime() > clearedAt;
+        });
+
+        setNotifications(active);
+
+        // Calculate unread count (notifications newer than last viewed)
+        const viewedAtStr = typeof window !== 'undefined' ? localStorage.getItem(NOTIFS_VIEWED_KEY) : null;
+        const viewedAt = viewedAtStr ? new Date(viewedAtStr).getTime() : 0;
+        const unread = active.filter((n) => new Date(n.timestamp).getTime() > viewedAt).length;
+        setUnreadCount(unread);
       }
     } catch {
       // Quiet fail if service is offline
     }
   };
 
+  const handleClearNotifications = async () => {
+    setNotifications([]);
+    setUnreadCount(0);
+    const nowIso = new Date().toISOString();
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(NOTIFS_CLEARED_KEY, nowIso);
+      localStorage.setItem(NOTIFS_VIEWED_KEY, nowIso);
+    }
+    // Also notify backend to persist cleared status
+    try {
+      await fetch(`${AI_SERVICE_URL}/api/scheduler/notifications/clear`, {
+        method: 'POST',
+      });
+    } catch {
+      // Quiet fail if service is offline
+    }
+  };
+
   useEffect(() => {
+    // Initial fetch to load previous notifications
     fetchNotifications();
-    const interval = setInterval(fetchNotifications, 30000); // 30s gentle poll
-    return () => clearInterval(interval);
+
+    // WebSocket real-time connection to BlogAI-Service (port 8001) with auto-reconnect
+    let isComponentMounted = true;
+    let ws: WebSocket | null = null;
+    let keepAliveTimer: any = null;
+    let reconnectTimeout: any = null;
+    let retryCount = 0;
+
+    const connectWs = () => {
+      if (!isComponentMounted) return;
+      try {
+        const wsUrl = AI_SERVICE_URL.replace(/^http/, 'ws') + '/ws/notifications';
+        ws = new WebSocket(wsUrl);
+
+        ws.onopen = () => {
+          retryCount = 0;
+          if (keepAliveTimer) clearInterval(keepAliveTimer);
+          keepAliveTimer = setInterval(() => {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              ws.send('ping');
+            }
+          }, 25000);
+        };
+
+        ws.onmessage = (event) => {
+          try {
+            const payload = JSON.parse(event.data);
+            if (payload.type === 'DISCOVERY_COMPLETED') {
+              const count = payload.topics_count || 0;
+              const newNotice: AdminNotification = {
+                id: `exec-${Date.now()}`,
+                title: 'Topic Discovery Completed',
+                message: `Autonomous discovery finished: ${count} topic${count !== 1 ? 's' : ''} cached and ranked.`,
+                type: 'success',
+                timestamp: payload.timestamp || new Date().toISOString(),
+                link: '/admin/ai',
+              };
+              setNotifications((prev) => [newNotice, ...prev.slice(0, 7)]);
+              setUnreadCount((c) => c + 1);
+            } else if (payload.type === 'DISCOVERY_FAILED') {
+              const newNotice: AdminNotification = {
+                id: `exec-${Date.now()}`,
+                title: 'Discovery Run Failed',
+                message: payload.error || 'An error occurred during feed ingestion.',
+                type: 'error',
+                timestamp: payload.timestamp || new Date().toISOString(),
+                link: '/admin/ai',
+              };
+              setNotifications((prev) => [newNotice, ...prev.slice(0, 7)]);
+              setUnreadCount((c) => c + 1);
+            }
+          } catch {
+            // Ignored
+          }
+        };
+
+        ws.onerror = () => {
+          // Trigger reconnect via onclose
+        };
+
+        ws.onclose = () => {
+          if (keepAliveTimer) clearInterval(keepAliveTimer);
+          if (!isComponentMounted) return;
+          const delay = Math.min(2000 * Math.pow(1.5, retryCount), 20000);
+          retryCount++;
+          reconnectTimeout = setTimeout(connectWs, delay);
+        };
+      } catch {
+        const delay = Math.min(2000 * Math.pow(1.5, retryCount), 20000);
+        retryCount++;
+        reconnectTimeout = setTimeout(connectWs, delay);
+      }
+    };
+
+    connectWs();
+
+    return () => {
+      isComponentMounted = false;
+      if (ws) ws.close();
+      if (keepAliveTimer) clearInterval(keepAliveTimer);
+      if (reconnectTimeout) clearTimeout(reconnectTimeout);
+    };
   }, []);
 
   useEffect(() => {
@@ -139,7 +255,12 @@ export default function AdminLayout({
                 type="button"
                 onClick={() => {
                   setShowNotifications(!showNotifications);
-                  if (!showNotifications) setUnreadCount(0);
+                  if (!showNotifications) {
+                    setUnreadCount(0);
+                    if (typeof window !== 'undefined') {
+                      localStorage.setItem(NOTIFS_VIEWED_KEY, new Date().toISOString());
+                    }
+                  }
                 }}
                 className="relative p-1.5 rounded-lg text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                 title="Notifications"
@@ -165,7 +286,7 @@ export default function AdminLayout({
                     </div>
                     {notifications.length > 0 && (
                       <button
-                        onClick={() => setNotifications([])}
+                        onClick={handleClearNotifications}
                         className="text-[10px] text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300 flex items-center gap-1 cursor-pointer"
                       >
                         <CheckCheck className="w-3 h-3" />
@@ -198,7 +319,7 @@ export default function AdminLayout({
                               </p>
                               {n.timestamp && (
                                 <p className="text-[10px] text-zinc-400 font-mono pt-0.5">
-                                  {new Date(n.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                  {formatLocalTime(n.timestamp)}
                                 </p>
                               )}
                             </div>

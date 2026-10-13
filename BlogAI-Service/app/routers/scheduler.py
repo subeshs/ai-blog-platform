@@ -57,3 +57,9 @@ def get_scheduler_notifications(limit: int = 10, db: Session = Depends(get_db)):
     return scheduler_manager.get_notifications(limit=limit, db=db)
 
 
+@router.post("/notifications/clear")
+def clear_scheduler_notifications(db: Session = Depends(get_db)):
+    """Clear / dismiss all existing in-app discovery notifications."""
+    return scheduler_manager.clear_notifications(db=db)
+
+

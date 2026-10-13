@@ -31,12 +31,14 @@ import {
   X,
   ChevronDown,
   ChevronUp,
+  ChevronRight,
   Image as ImageIcon,
   History,
   Layers,
   Settings,
   HardDrive,
 } from 'lucide-react';
+import { cn, formatLocalTime, formatLocalDateTime, formatDate } from '@/lib/utils';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
@@ -89,6 +91,23 @@ interface ExecutionLog {
   status: string;
   topics_count: number;
   error_message?: string;
+  details?: {
+    input?: {
+      keywords?: string[];
+      limit?: number;
+      trigger_type?: string;
+    };
+    output?: {
+      total_discovered?: number;
+      topics?: Array<{
+        title: string;
+        source: string;
+        score: number;
+        url?: string;
+      }>;
+    };
+    [key: string]: any;
+  } | null;
 }
 
 type TonePreset = 'DEEP_DIVE' | 'EXECUTIVE' | 'TUTORIAL';
@@ -119,6 +138,7 @@ export default function AIStudioPage() {
   
   const [loadingTopics, setLoadingTopics] = useState<boolean>(true);
   const [serviceStatus, setServiceStatus] = useState<'checking' | 'online' | 'offline'>('checking');
+  const [telegramStatus, setTelegramStatus] = useState<{ is_configured: boolean; is_polling_active: boolean } | null>(null);
   
   // Streaming & Draft State
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
@@ -155,6 +175,7 @@ export default function AIStudioPage() {
   const [showSchedulerDetails, setShowSchedulerDetails] = useState<boolean>(false);
   const [showHistoryModal, setShowHistoryModal] = useState<boolean>(false);
   const [executionLogs, setExecutionLogs] = useState<ExecutionLog[]>([]);
+  const [selectedAuditLog, setSelectedAuditLog] = useState<ExecutionLog | null>(null);
   const [loadingLogs, setLoadingLogs] = useState<boolean>(false);
   const [isGeneratingImage, setIsGeneratingImage] = useState<boolean>(false);
   const [imageGenStatus, setImageGenStatus] = useState<string | null>(null);
@@ -282,16 +303,27 @@ export default function AIStudioPage() {
         method: 'POST',
       });
       if (res.ok) {
-        setTimeout(async () => {
+        // Poll for completion to properly update status and avoid frozen RUNNING badge
+        let attempts = 0;
+        const maxAttempts = 25;
+        const intervalId = setInterval(async () => {
+          attempts++;
           const config = await fetchSchedulerConfig();
-          await fetchTopics(config?.keywords || []);
-          await fetchExecutionLogs();
-        }, 2500);
+          if ((config && config.last_status !== 'RUNNING') || attempts >= maxAttempts) {
+            clearInterval(intervalId);
+            setIsTriggeringScheduler(false);
+            if (config?.keywords) {
+              await fetchTopics(config.keywords);
+            }
+            await fetchExecutionLogs();
+          }
+        }, 1000);
+      } else {
+        setIsTriggeringScheduler(false);
       }
     } catch (err) {
       console.error('Failed to trigger scheduler:', err);
-    } finally {
-      setTimeout(() => setIsTriggeringScheduler(false), 2000);
+      setIsTriggeringScheduler(false);
     }
   };
 
@@ -306,6 +338,16 @@ export default function AIStudioPage() {
       }
     } catch {
       setServiceStatus('offline');
+    }
+
+    try {
+      const tgRes = await fetch(`${AI_SERVICE_URL}/api/telegram/status`);
+      if (tgRes.ok) {
+        const tgData = await tgRes.json();
+        setTelegramStatus(tgData);
+      }
+    } catch {
+      // Ignored
     }
   };
 
@@ -352,6 +394,18 @@ export default function AIStudioPage() {
   const handleDiscover = async (keyword: string) => {
     setActiveKeyword(keyword);
     setLoadingTopics(true);
+
+    // Sync active keyword in browser URL query params
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (keyword && keyword !== 'Trending Headlines') {
+        url.searchParams.set('keyword', keyword);
+      } else {
+        url.searchParams.delete('keyword');
+      }
+      window.history.replaceState({}, '', url.toString());
+    }
+
     try {
       const cleanKeyword = keyword === 'Trending Headlines' ? null : keyword;
       const res = await fetch(`${AI_SERVICE_URL}/api/discover`, {
@@ -373,7 +427,20 @@ export default function AIStudioPage() {
   useEffect(() => {
     checkServiceHealth();
     loadCategories();
-    fetchTopics();
+
+    // Restore active keyword from URL query param if present
+    let initialKw = '';
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const urlKw = params.get('keyword');
+      if (urlKw) {
+        initialKw = urlKw;
+        setActiveKeyword(urlKw);
+        setKeywordQuery(urlKw === 'Trending Headlines' ? '' : urlKw);
+      }
+    }
+
+    fetchTopics(initialKw);
     fetchSchedulerConfig();
     fetchExecutionLogs();
   }, []);
@@ -617,6 +684,19 @@ export default function AIStudioPage() {
             </span>
           </div>
 
+          <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 text-xs">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                telegramStatus?.is_configured
+                  ? 'bg-blue-500 animate-pulse'
+                  : 'bg-zinc-400'
+              }`}
+            />
+            <span className="font-mono text-zinc-600 dark:text-zinc-400">
+              Telegram Bot: <strong className="text-zinc-900 dark:text-zinc-200 uppercase">{telegramStatus?.is_configured ? 'ACTIVE' : 'STANDBY'}</strong>
+            </span>
+          </div>
+
           <Button
             variant="outline"
             size="sm"
@@ -658,7 +738,7 @@ export default function AIStudioPage() {
                 </Badge>
                 {schedulerConfig.is_enabled && schedulerConfig.next_run_at && (
                   <span className="text-xs text-zinc-400 dark:text-zinc-500 hidden sm:inline">
-                    Next run: {new Date(schedulerConfig.next_run_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    Next run: {formatLocalTime(schedulerConfig.next_run_at)}
                   </span>
                 )}
               </div>
@@ -669,7 +749,7 @@ export default function AIStudioPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3 pt-2 lg:pt-0 border-t lg:border-t-0 border-zinc-100 dark:border-zinc-800/80">
-            {/* Frequency Selector */}
+            {/* Frequency Selector & Quick Chips */}
             <div className="flex items-center gap-2">
               <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
                 Every:
@@ -680,6 +760,8 @@ export default function AIStudioPage() {
                 disabled={!schedulerConfig.is_enabled}
                 className="text-xs px-2.5 py-1.5 rounded-lg font-medium bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-200 focus:outline-none focus:ring-1 focus:ring-purple-500 disabled:opacity-50 transition-colors cursor-pointer"
               >
+                <option value={5}>5 mins (Dev / Test)</option>
+                <option value={15}>15 mins</option>
                 <option value={30}>30 mins</option>
                 <option value={60}>1 hour</option>
                 <option value={180}>3 hours</option>
@@ -687,6 +769,26 @@ export default function AIStudioPage() {
                 <option value={720}>12 hours</option>
                 <option value={1440}>24 hours</option>
               </select>
+
+              {/* Quick Preset Buttons */}
+              <div className="hidden xl:flex items-center gap-1 pl-1">
+                {[5, 15, 30, 60, 360].map((mins) => (
+                  <button
+                    key={mins}
+                    type="button"
+                    onClick={() => handleUpdateInterval(mins)}
+                    disabled={!schedulerConfig.is_enabled}
+                    className={`text-[10px] font-mono px-2 py-1 rounded-md border transition-colors cursor-pointer ${
+                      schedulerConfig.interval_minutes === mins
+                        ? 'bg-purple-100 dark:bg-purple-950/60 border-purple-300 dark:border-purple-800 text-purple-700 dark:text-purple-300 font-bold'
+                        : 'border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    } disabled:opacity-40 disabled:cursor-not-allowed`}
+                    title={`Set interval to ${mins === 5 ? '5 minutes (Dev)' : mins < 60 ? `${mins}m` : `${mins / 60}h`}`}
+                  >
+                    {mins === 5 ? '⏱️ 5m' : mins < 60 ? `${mins}m` : `${mins / 60}h`}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {/* Run Now Button */}
@@ -762,7 +864,7 @@ export default function AIStudioPage() {
               </span>
               {schedulerConfig.last_run_at && (
                 <span className="hidden sm:inline">
-                  • Last run: {new Date(schedulerConfig.last_run_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  • Last run: {formatLocalTime(schedulerConfig.last_run_at)}
                 </span>
               )}
             </div>
@@ -880,7 +982,12 @@ export default function AIStudioPage() {
               ) : (
                 <div className="divide-y divide-zinc-100 dark:divide-zinc-800/60 max-h-56 overflow-y-auto rounded-xl border border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-50/50 dark:bg-zinc-900/30">
                   {executionLogs.map((log) => (
-                    <div key={log.id} className="p-2.5 flex items-center justify-between text-xs gap-3">
+                    <div
+                      key={log.id}
+                      onClick={() => setSelectedAuditLog(log)}
+                      className="p-2.5 flex items-center justify-between text-xs gap-3 hover:bg-zinc-100 dark:hover:bg-zinc-800/60 transition-colors cursor-pointer group"
+                      title="Click to inspect execution details & discovered topics"
+                    >
                       <div className="flex items-center gap-2">
                         <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold uppercase ${
                           log.trigger_type === 'MANUAL'
@@ -892,6 +999,7 @@ export default function AIStudioPage() {
                         <span className={`w-1.5 h-1.5 rounded-full ${
                           log.status === 'SUCCESS' ? 'bg-emerald-500' :
                           log.status === 'RUNNING' ? 'bg-blue-500 animate-pulse' :
+                          log.status === 'INTERRUPTED' ? 'bg-amber-500' :
                           'bg-rose-500'
                         }`} />
                         <span className="font-medium text-zinc-800 dark:text-zinc-200">
@@ -904,13 +1012,16 @@ export default function AIStudioPage() {
                         )}
                       </div>
 
-                      <div className="flex items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
-                        <span>{new Date(log.started_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                      <div className="flex items-center gap-2.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                        <span>{formatLocalDateTime(log.started_at)}</span>
                         {log.error_message && (
                           <span className="text-rose-500 truncate max-w-xs" title={log.error_message}>
                             • {log.error_message}
                           </span>
                         )}
+                        <span className="text-[10px] font-medium text-purple-600 dark:text-purple-400 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-0.5">
+                          Inspect <ChevronRight className="w-3 h-3" />
+                        </span>
                       </div>
                     </div>
                   ))}
@@ -1119,7 +1230,7 @@ export default function AIStudioPage() {
                 {/* Bottom Action */}
                 <div className="pt-3 border-t border-zinc-100 dark:border-zinc-900 flex items-center justify-between">
                   <span className="text-[11px] font-mono text-zinc-400">
-                    Discovered: {new Date(topic.discovered_at).toLocaleDateString()}
+                    Discovered: {formatLocalDateTime(topic.discovered_at)}
                   </span>
 
                   <Button
@@ -1593,9 +1704,14 @@ export default function AIStudioPage() {
                     </Button>
                   ) : (
                     <div className="flex items-center gap-3">
-                      <div className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400 font-semibold">
-                        <CheckCircle2 className="w-4 h-4" />
-                        <span>Saved to Database!</span>
+                      <div className="flex flex-col items-start gap-0.5">
+                        <div className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400 font-semibold">
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>Saved to Database!</span>
+                        </div>
+                        <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                          Review card dispatched to Telegram Bot for 1-click review
+                        </span>
                       </div>
                       {completedArticle && (
                         <Link href={`/admin/articles/${completedArticle.id}/edit`}>
@@ -1620,6 +1736,212 @@ export default function AIStudioPage() {
         onClose={() => setIsSettingsOpen(false)}
         onSaved={(cfg) => setProviderConfig(cfg)}
       />
+
+      {/* Slide-over Drawer / Modal Inspector for Audit History */}
+      {selectedAuditLog && (
+        <div className="fixed inset-0 z-50 overflow-hidden">
+          {/* Backdrop */}
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
+            onClick={() => setSelectedAuditLog(null)}
+          />
+
+          <div className="fixed inset-y-0 right-0 max-w-full flex pl-10">
+            <div className="w-screen max-w-lg sm:max-w-xl bg-white dark:bg-[#141417] border-l border-zinc-200 dark:border-zinc-800 shadow-2xl flex flex-col animate-in slide-in-from-right duration-200">
+              
+              {/* Header */}
+              <div className="px-6 py-5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between bg-zinc-50/70 dark:bg-zinc-900/50">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-serif font-bold text-lg text-zinc-900 dark:text-zinc-100">
+                      Discovery Run #{selectedAuditLog.id}
+                    </span>
+                    <Badge
+                      variant="outline"
+                      className={`text-[10px] font-mono font-bold uppercase tracking-wider ${
+                        selectedAuditLog.status === 'SUCCESS' ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-300 dark:border-emerald-800' :
+                        selectedAuditLog.status === 'RUNNING' ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-300 dark:border-blue-800 animate-pulse' :
+                        selectedAuditLog.status === 'INTERRUPTED' ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-300 dark:border-amber-800' :
+                        'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-300 dark:border-rose-800'
+                      }`}
+                    >
+                      {selectedAuditLog.status}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    Job: <span className="font-mono">{selectedAuditLog.job_name}</span> • Trigger: <span className="font-semibold text-zinc-700 dark:text-zinc-300">{selectedAuditLog.trigger_type}</span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedAuditLog(null)}
+                  className="p-2 rounded-xl text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                  aria-label="Close Inspector"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Drawer Content */}
+              <div className="flex-1 overflow-y-auto p-6 space-y-6">
+                {/* Error Banner if any */}
+                {selectedAuditLog.error_message && (
+                  <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs text-rose-700 dark:text-rose-400 space-y-1">
+                    <div className="flex items-center gap-1.5 font-semibold">
+                      <AlertCircle className="w-4 h-4 text-rose-500 flex-shrink-0" />
+                      <span>Execution Error</span>
+                    </div>
+                    <p className="font-mono pl-5 text-[11px] leading-relaxed break-all">
+                      {selectedAuditLog.error_message}
+                    </p>
+                  </div>
+                )}
+
+                {/* Execution Telemetry Grid */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/30 space-y-1">
+                    <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">Started At</span>
+                    <p className="text-xs font-medium text-zinc-800 dark:text-zinc-200 font-mono">
+                      {formatLocalDateTime(selectedAuditLog.started_at)}
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/30 space-y-1">
+                    <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">Completed At</span>
+                    <p className="text-xs font-medium text-zinc-800 dark:text-zinc-200 font-mono">
+                      {selectedAuditLog.completed_at ? formatLocalDateTime(selectedAuditLog.completed_at) : (
+                        selectedAuditLog.status === 'RUNNING' ? 'In progress...' : 'Interrupted'
+                      )}
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/30 space-y-1">
+                    <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">Duration</span>
+                    <p className="text-xs font-medium text-zinc-800 dark:text-zinc-200 font-mono">
+                      {selectedAuditLog.duration_seconds !== undefined && selectedAuditLog.duration_seconds !== null
+                        ? `${selectedAuditLog.duration_seconds}s`
+                        : '—'}
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/30 space-y-1">
+                    <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">Total Discovered</span>
+                    <p className="text-xs font-medium text-zinc-800 dark:text-zinc-200 font-mono">
+                      {selectedAuditLog.topics_count} {selectedAuditLog.topics_count === 1 ? 'topic' : 'topics'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Input Parameters */}
+                <div className="space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-500 uppercase tracking-wider">
+                    <Sliders className="w-3.5 h-3.5" />
+                    <span>Input Parameters</span>
+                  </div>
+                  <div className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/30 space-y-2">
+                    <div className="text-xs">
+                      <span className="text-zinc-400 font-medium">Keywords Watched: </span>
+                      <div className="flex flex-wrap gap-1.5 mt-1.5">
+                        {selectedAuditLog.details?.input?.keywords && selectedAuditLog.details.input.keywords.length > 0 ? (
+                          selectedAuditLog.details.input.keywords.map((kw, i) => (
+                            <span
+                              key={i}
+                              className="text-[11px] px-2 py-0.5 rounded-md bg-zinc-200/70 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 font-medium"
+                            >
+                              {kw}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-zinc-400 italic text-[11px]">Autonomous Default Watchlist</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Output Topics */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-500 uppercase tracking-wider">
+                      <Layers className="w-3.5 h-3.5" />
+                      <span>
+                        Discovered Topics ({selectedAuditLog.details?.output?.topics?.length || (selectedAuditLog.status === 'SUCCESS' ? selectedAuditLog.topics_count : 0)})
+                      </span>
+                    </div>
+                  </div>
+
+                  {selectedAuditLog.details?.output?.topics && selectedAuditLog.details.output.topics.length > 0 ? (
+                    <div className="space-y-2.5">
+                      {selectedAuditLog.details.output.topics.map((t, idx) => (
+                        <div
+                          key={idx}
+                          className="p-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 hover:border-purple-300 dark:hover:border-purple-800/80 transition-colors space-y-2"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <h4 className="font-serif font-bold text-xs text-zinc-900 dark:text-zinc-100 leading-snug line-clamp-2">
+                              {t.title}
+                            </h4>
+                            <span className="flex-shrink-0 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300">
+                              Score: {t.score}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between text-[11px] pt-1 border-t border-zinc-100 dark:border-zinc-800/60 text-zinc-500 dark:text-zinc-400">
+                            <span className="font-medium text-zinc-600 dark:text-zinc-300">
+                              {t.source}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              {t.url && (
+                                <a
+                                  href={t.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-purple-600 dark:text-purple-400 hover:underline text-[11px]"
+                                >
+                                  <span>Source Link</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              )}
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => {
+                                  setSelectedAuditLog(null);
+                                  startSynthesis(t.title, t.url ? [t.url] : []);
+                                }}
+                                className="h-6 px-2 text-[10px] text-purple-600 dark:text-purple-400 hover:bg-purple-50 dark:hover:bg-purple-950/50 font-semibold cursor-pointer"
+                              >
+                                <Sparkles className="w-3 h-3 mr-1" />
+                                Synthesize
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="p-8 text-center rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800 text-xs text-zinc-400 italic">
+                      {selectedAuditLog.topics_count > 0
+                        ? `${selectedAuditLog.topics_count} topics were discovered (itemized summaries stored in main feed cache).`
+                        : 'No topics were discovered in this execution cycle.'}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Drawer Footer */}
+              <div className="p-4 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/50 flex justify-end">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setSelectedAuditLog(null)}
+                  className="text-xs cursor-pointer"
+                >
+                  Close Inspector
+                </Button>
+              </div>
+
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

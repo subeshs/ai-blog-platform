@@ -206,6 +206,24 @@ def get_articles_by_category(
     )
 
 
+@router.get("/titles")
+def get_article_titles(
+    limit: int = Query(300, ge=1, le=1000, description="Max titles to retrieve"),
+    db: Session = Depends(get_db),
+):
+    """Ultra-lightweight endpoint for AI deduplication. Returns only id, title, slug, and status."""
+    rows = (
+        db.query(Article.id, Article.title, Article.slug, Article.status)
+        .order_by(desc(Article.id))
+        .limit(limit)
+        .all()
+    )
+    return [
+        {"id": r[0], "title": r[1], "slug": r[2], "status": r[3].value}
+        for r in rows
+    ]
+
+
 @router.get("/{slug}", response_model=ArticleDetailResponse)
 def get_article_by_slug(slug: str, db: Session = Depends(get_db)):
     """Retrieve full details of a published article by slug, including related articles."""

@@ -104,10 +104,12 @@ class DiscoverTopicsJob(BaseJob):
                 if not no_notify:
                     topics_data = [
                         {
+                            "id": t.id,
                             "title": t.title,
                             "score": t.score,
                             "source": t.source,
                             "source_url": t.source_url,
+                            "category_suggestion": t.category_suggestion,
                         }
                         for t in cached
                     ]
@@ -125,6 +127,17 @@ class DiscoverTopicsJob(BaseJob):
                 db.commit()
 
             duration = round(time.time() - start_time, 2)
+            lean_topics = [
+                {
+                    "id": t.id,
+                    "title": t.title,
+                    "score": t.score,
+                    "source": t.source,
+                    "url": t.source_url,
+                    "category": t.category_suggestion,
+                }
+                for t in all_cached_topics
+            ]
             return JobResult(
                 job_name=self.name,
                 status="SUCCESS",
@@ -133,6 +146,14 @@ class DiscoverTopicsJob(BaseJob):
                     "keywords_processed": keywords,
                     "total_topics_cached": total_discovered,
                     "timestamp": now.isoformat(),
+                    "input": {
+                        "keywords": keywords,
+                        "limit": limit,
+                    },
+                    "output": {
+                        "total_discovered": total_discovered,
+                        "topics": lean_topics,
+                    },
                 },
             )
 

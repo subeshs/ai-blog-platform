@@ -10,6 +10,7 @@ from app.routers.scheduler import router as scheduler_router
 from app.routers.image import router as image_router
 from app.scheduler.manager import scheduler_manager
 from app.services.feed_service import feed_service
+from app.services.telegram_bot_service import telegram_bot_service
 from app.logger import setup_logging
 
 setup_logging()
@@ -22,8 +23,12 @@ async def lifespan(app: FastAPI):
     init_db()
     logger.info("Initializing in-process autonomous scheduler...")
     scheduler_manager.initialize()
+    logger.info("Starting Telegram editorial review bot...")
+    await telegram_bot_service.start()
     logger.info("BlogAI-Service initialized on port %d", settings.PORT)
     yield
+    logger.info("Stopping Telegram editorial review bot...")
+    await telegram_bot_service.stop()
     logger.info("Shutting down in-process autonomous scheduler...")
     scheduler_manager.shutdown()
     logger.info("Closing feed service persistent connections...")
@@ -57,6 +62,26 @@ app.mount("/uploads", StaticFiles(directory=uploads_dir), name="uploads")
 app.include_router(agent_router)
 app.include_router(scheduler_router)
 app.include_router(image_router)
+
+from fastapi import WebSocket, WebSocketDisconnect
+from app.services.websocket_manager import websocket_manager
+
+
+@app.websocket("/ws/notifications")
+async def websocket_notifications_endpoint(websocket: WebSocket):
+    """In-process real-time notification stream for BlogApp admin interfaces."""
+    await websocket_manager.connect(websocket)
+    try:
+        await websocket.send_text('{"type": "connected", "message": "Notification stream active"}')
+        while True:
+            data = await websocket.receive_text()
+            if data == "ping":
+                await websocket.send_text('{"type": "pong"}')
+    except WebSocketDisconnect:
+        websocket_manager.disconnect(websocket)
+    except Exception as exc:
+        logger.debug("WebSocket client closed: %s", exc)
+        websocket_manager.disconnect(websocket)
 
 
 @app.get("/health")
