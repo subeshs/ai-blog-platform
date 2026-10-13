@@ -61,15 +61,8 @@ services:
       - SECRET_KEY=${SECRET_KEY:-production-secret-key-must-be-changed-in-env-file-12345}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-${SECRET_KEY:-production-secret-key-must-be-changed-in-env-file-12345}}
       - ENVIRONMENT=${ENVIRONMENT:-production}
-      - AI_API_KEY=${AI_API_KEY:-}
-      - AI_BASE_URL=${AI_BASE_URL:-https://generativelanguage.googleapis.com/v1beta/openai/}
-      - TIER1_MODEL=${TIER1_MODEL:-gemini-3.6-flash}
-      - TIER2_MODEL=${TIER2_MODEL:-gemini-3.6-flash}
-      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
-      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
-      - TELEGRAM_BOT_ENABLED=${TELEGRAM_BOT_ENABLED:-false}
-      - TELEGRAM_ALLOWED_USERS=${TELEGRAM_ALLOWED_USERS:-}
       - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-bloguser}:${POSTGRES_PASSWORD:-blogsecret123}@db:5432/${POSTGRES_DB:-blogdb}
+      - FRONTEND_URL=${FRONTEND_URL:-http://localhost}
     env_file:
       - ./BlogAI-Service/.env
     volumes:
