@@ -28,6 +28,8 @@ logger = logging.getLogger("blog_app")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Security validation (e.g. check for default dev keys in production)
+    settings.validate_security()
     # Startup: Run programmatic Alembic migrations up to head
     logger.info("Initializing database schema via Alembic migrations...")
     run_migrations()

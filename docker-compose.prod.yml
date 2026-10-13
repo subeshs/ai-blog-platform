@@ -1,0 +1,127 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: blog_postgres
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-bloguser}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-blogsecret123}
+      POSTGRES_DB: ${POSTGRES_DB:-blogdb}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-bloguser} -d ${POSTGRES_DB:-blogdb}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - blog_net
+
+  backend:
+    build:
+      context: ./BlogApp/backend
+      dockerfile: Dockerfile
+    container_name: blog_backend
+    restart: always
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-bloguser}:${POSTGRES_PASSWORD:-blogsecret123}@db:5432/${POSTGRES_DB:-blogdb}
+      - SECRET_KEY=${SECRET_KEY:-production-secret-key-must-be-changed-in-env-file-12345}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-${SECRET_KEY:-production-secret-key-must-be-changed-in-env-file-12345}}
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+      - CORS_ORIGINS=${CORS_ORIGINS:-*}
+      - PORT=8000
+    volumes:
+      - media_uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    networks:
+      - blog_net
+
+  ai-service:
+    build:
+      context: ./BlogAI-Service
+      dockerfile: Dockerfile
+    container_name: blog_ai_service
+    restart: always
+    depends_on:
+      db:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    environment:
+      - PORT=8001
+      - HOST=0.0.0.0
+      - BLOG_API_URL=http://backend:8000/api
+      - SECRET_KEY=${SECRET_KEY:-production-secret-key-must-be-changed-in-env-file-12345}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-${SECRET_KEY:-production-secret-key-must-be-changed-in-env-file-12345}}
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+      - AI_API_KEY=${AI_API_KEY:-}
+      - AI_BASE_URL=${AI_BASE_URL:-https://generativelanguage.googleapis.com/v1beta/openai/}
+      - TIER1_MODEL=${TIER1_MODEL:-gemini-3.6-flash}
+      - TIER2_MODEL=${TIER2_MODEL:-gemini-3.6-flash}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+      - TELEGRAM_BOT_ENABLED=${TELEGRAM_BOT_ENABLED:-false}
+      - TELEGRAM_ALLOWED_USERS=${TELEGRAM_ALLOWED_USERS:-}
+      - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-bloguser}:${POSTGRES_PASSWORD:-blogsecret123}@db:5432/${POSTGRES_DB:-blogdb}
+    volumes:
+      - ai_logs:/app/logs
+      - media_uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    networks:
+      - blog_net
+
+  frontend:
+    build:
+      context: ./BlogApp/frontend
+      dockerfile: Dockerfile
+      target: runner
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api}
+        NEXT_PUBLIC_AI_SERVICE_URL: ${NEXT_PUBLIC_AI_SERVICE_URL:-/ai}
+    container_name: blog_frontend
+    restart: always
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      - PORT=3000
+      - NODE_ENV=production
+      - INTERNAL_API_URL=http://backend:8000
+    networks:
+      - blog_net
+
+  gateway:
+    build:
+      context: ./docker/nginx
+      dockerfile: Dockerfile
+    container_name: blog_gateway
+    restart: always
+    depends_on:
+      - frontend
+      - backend
+      - ai-service
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    networks:
+      - blog_net
+
+volumes:
+  postgres_data:
+  media_uploads:
+  ai_logs:
+
+networks:
+  blog_net:
+    driver: bridge

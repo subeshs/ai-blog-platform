@@ -19,7 +19,7 @@ def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ) -> User:
-    """Validate JWT token and return the authenticated User object."""
+    """Validate JWT token and return the authenticated User object (or M2M service identity)."""
     if not credentials or not credentials.credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -36,6 +36,26 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    # Check for Machine-to-Machine (M2M) Service Identity
+    role = payload.get("role")
+    sub = str(payload.get("sub", ""))
+    if role == "service" or sub.startswith("service:"):
+        aud = payload.get("aud")
+        if aud and aud not in ("blog-core-backend", "blog-platform"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Service token audience '{aud}' not authorized for core backend",
+            )
+        # Synthetic user identity representing autonomous internal service
+        service_user = User(
+            id=0,
+            email=f"{sub}@service.local",
+            password_hash="",
+            role="service",
+        )
+        setattr(service_user, "scopes", payload.get("scopes", []))
+        return service_user
+
     user_id = payload.get("sub")
     if not user_id:
         raise HTTPException(
@@ -44,7 +64,16 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    user = db.query(User).filter(User.id == int(user_id)).first()
+    try:
+        user_id_int = int(user_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid user subject in token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    user = db.query(User).filter(User.id == user_id_int).first()
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -56,13 +85,27 @@ def get_current_user(
 
 
 def get_current_admin(current_user: User = Depends(get_current_user)) -> User:
-    """Ensure the authenticated user possesses the admin role."""
-    if current_user.role != "admin":
+    """Ensure the authenticated caller possesses the admin or authorized service role."""
+    if current_user.role not in ("admin", "service"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin privileges required for this action",
+            detail="Admin or authorized service privileges required for this action",
         )
     return current_user
+
+
+def require_scope(required_scope: str):
+    """Enforce that M2M callers hold the required capability scope."""
+    def _scope_checker(current_user: User = Depends(get_current_user)):
+        if current_user.role == "service":
+            scopes = getattr(current_user, "scopes", [])
+            if required_scope not in scopes:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"M2M service token lacks required scope '{required_scope}'",
+                )
+        return current_user
+    return _scope_checker
 
 
 @router.post("/login", response_model=TokenResponse)

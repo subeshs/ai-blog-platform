@@ -114,6 +114,23 @@ type TonePreset = 'DEEP_DIVE' | 'EXECUTIVE' | 'TUTORIAL';
 
 const AI_SERVICE_URL = process.env.NEXT_PUBLIC_AI_SERVICE_URL || 'http://localhost:8001';
 
+/**
+ * Authenticated fetch helper for BlogAI-Service endpoints.
+ * Automatically injects the admin Bearer token from localStorage.
+ */
+const aiFetch = async (endpoint: string, options: RequestInit = {}) => {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
+  const headers: Record<string, string> = {
+    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...((options.headers as Record<string, string>) || {}),
+  };
+  return fetch(`${AI_SERVICE_URL}${endpoint}`, {
+    ...options,
+    headers,
+  });
+};
+
 const SUGGESTED_KEYWORDS = [
   'Trending Headlines',
   'Artificial Intelligence',
@@ -185,10 +202,30 @@ export default function AIStudioPage() {
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  const handleClosePreviewModal = () => {
+    if (abortControllerRef.current) abortControllerRef.current.abort();
+    setIsGenerating(false);
+    setPreviewDraft(null);
+    setSavedSuccess(false);
+    setCompletedArticle(null);
+    setGenerationError(null);
+  };
+
+  // Close preview modal on Escape key
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isGenerating && previewDraft) {
+        handleClosePreviewModal();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isGenerating, previewDraft]);
+
   // Fetch Scheduler Config
   const fetchSchedulerConfig = async () => {
     try {
-      const res = await fetch(`${AI_SERVICE_URL}/api/scheduler/config`);
+      const res = await aiFetch('/api/scheduler/config');
       if (res.ok) {
         const data = await res.json();
         setSchedulerConfig(data);
@@ -205,9 +242,8 @@ export default function AIStudioPage() {
     setIsTogglingScheduler(true);
     try {
       const nextState = !schedulerConfig.is_enabled;
-      const res = await fetch(`${AI_SERVICE_URL}/api/scheduler/toggle`, {
+      const res = await aiFetch('/api/scheduler/toggle', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ is_enabled: nextState }),
       });
       if (res.ok) {
@@ -224,9 +260,8 @@ export default function AIStudioPage() {
   // Update Scheduler Interval
   const handleUpdateInterval = async (minutes: number) => {
     try {
-      const res = await fetch(`${AI_SERVICE_URL}/api/scheduler/config`, {
+      const res = await aiFetch('/api/scheduler/config', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ interval_minutes: minutes }),
       });
       if (res.ok) {
@@ -244,9 +279,8 @@ export default function AIStudioPage() {
     if (!trimmed || schedulerConfig.keywords.includes(trimmed)) return;
     const updated = [...schedulerConfig.keywords, trimmed];
     try {
-      const res = await fetch(`${AI_SERVICE_URL}/api/scheduler/config`, {
+      const res = await aiFetch('/api/scheduler/config', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ keywords: updated }),
       });
       if (res.ok) {
@@ -265,9 +299,8 @@ export default function AIStudioPage() {
     const updated = schedulerConfig.keywords.filter((k) => k !== kw);
     if (updated.length === 0) return;
     try {
-      const res = await fetch(`${AI_SERVICE_URL}/api/scheduler/config`, {
+      const res = await aiFetch('/api/scheduler/config', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ keywords: updated }),
       });
       if (res.ok) {
@@ -283,7 +316,7 @@ export default function AIStudioPage() {
   const fetchExecutionLogs = async () => {
     setLoadingLogs(true);
     try {
-      const res = await fetch(`${AI_SERVICE_URL}/api/scheduler/history?limit=10`);
+      const res = await aiFetch('/api/scheduler/history?limit=10');
       if (res.ok) {
         const data = await res.json();
         setExecutionLogs(data);
@@ -299,7 +332,7 @@ export default function AIStudioPage() {
   const handleTriggerSchedulerNow = async () => {
     setIsTriggeringScheduler(true);
     try {
-      const res = await fetch(`${AI_SERVICE_URL}/api/scheduler/trigger`, {
+      const res = await aiFetch('/api/scheduler/trigger', {
         method: 'POST',
       });
       if (res.ok) {
@@ -330,7 +363,7 @@ export default function AIStudioPage() {
   // Check AI Service Health
   const checkServiceHealth = async () => {
     try {
-      const res = await fetch(`${AI_SERVICE_URL}/health`, { method: 'GET' });
+      const res = await aiFetch('/health', { method: 'GET' });
       if (res.ok) {
         setServiceStatus('online');
       } else {
@@ -341,7 +374,7 @@ export default function AIStudioPage() {
     }
 
     try {
-      const tgRes = await fetch(`${AI_SERVICE_URL}/api/telegram/status`);
+      const tgRes = await aiFetch('/api/telegram/status');
       if (tgRes.ok) {
         const tgData = await tgRes.json();
         setTelegramStatus(tgData);
@@ -376,7 +409,7 @@ export default function AIStudioPage() {
       } else if (query && query !== 'Trending Headlines') {
         queryParam = `?query=${encodeURIComponent(query)}`;
       }
-      const res = await fetch(`${AI_SERVICE_URL}/api/topics${queryParam}`);
+      const res = await aiFetch(`/api/topics${queryParam}`);
       if (res.ok) {
         const data: Topic[] = await res.json();
         setTopics(data);
@@ -408,9 +441,8 @@ export default function AIStudioPage() {
 
     try {
       const cleanKeyword = keyword === 'Trending Headlines' ? null : keyword;
-      const res = await fetch(`${AI_SERVICE_URL}/api/discover`, {
+      const res = await aiFetch('/api/discover', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: cleanKeyword }),
       });
       if (res.ok) {
@@ -459,9 +491,8 @@ export default function AIStudioPage() {
     abortControllerRef.current = new AbortController();
 
     try {
-      const response = await fetch(`${AI_SERVICE_URL}/api/generate-stream`, {
+      const response = await aiFetch('/api/generate-stream', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           topic_title: topicTitle,
           reference_urls: referenceUrls,
@@ -555,9 +586,8 @@ export default function AIStudioPage() {
     setImageGenStatus(`Synthesizing with ${meta.badge}...`);
 
     try {
-      const res = await fetch(`${AI_SERVICE_URL}/api/generate-image`, {
+      const res = await aiFetch('/api/generate-image', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           prompt: previewDraft.hero_image_prompt || previewDraft.title,
           provider: providerConfig.provider,
@@ -606,9 +636,8 @@ export default function AIStudioPage() {
     setGenerationError(null);
 
     try {
-      const res = await fetch(`${AI_SERVICE_URL}/api/save-draft`, {
+      const res = await aiFetch('/api/save-draft', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           title: previewDraft.title,
           excerpt: previewDraft.excerpt,
@@ -1258,7 +1287,14 @@ export default function AIStudioPage() {
 
       {/* Live SSE Progress & Draft Preview Modal */}
       {isGenerating && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isSavingDraft) {
+              handleClosePreviewModal();
+            }
+          }}
+        >
           {!previewDraft ? (
             /* 1. Progress Stepper Modal (While Scraping / Extracting / Synthesizing) */
             <div className="w-full max-w-xl rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#111114] p-6 shadow-2xl space-y-6">
@@ -1371,29 +1407,43 @@ export default function AIStudioPage() {
                   </div>
                 </div>
 
-                {/* View Tabs */}
-                <div className="flex items-center gap-1 bg-zinc-200/70 dark:bg-zinc-800 p-1 rounded-xl">
+                <div className="flex items-center gap-2">
+                  {/* View Tabs */}
+                  <div className="flex items-center gap-1 bg-zinc-200/70 dark:bg-zinc-800 p-1 rounded-xl">
+                    <button
+                      onClick={() => setPreviewTab('preview')}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
+                        previewTab === 'preview'
+                          ? 'bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-2xs'
+                          : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                      }`}
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>Formatted Preview</span>
+                    </button>
+                    <button
+                      onClick={() => setPreviewTab('edit')}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
+                        previewTab === 'edit'
+                          ? 'bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-2xs'
+                          : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                      }`}
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Edit Markdown</span>
+                    </button>
+                  </div>
+
+                  {/* Close (X) Cross Button */}
                   <button
-                    onClick={() => setPreviewTab('preview')}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
-                      previewTab === 'preview'
-                        ? 'bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-2xs'
-                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-                    }`}
+                    type="button"
+                    onClick={handleClosePreviewModal}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white bg-zinc-200/80 hover:bg-zinc-300 dark:bg-zinc-800 dark:hover:bg-zinc-700 border border-zinc-300 dark:border-zinc-700 transition-all shadow-xs"
+                    title="Close preview (Esc)"
+                    aria-label="Close preview modal"
                   >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>Formatted Preview</span>
-                  </button>
-                  <button
-                    onClick={() => setPreviewTab('edit')}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
-                      previewTab === 'edit'
-                        ? 'bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-2xs'
-                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-                    }`}
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>Edit Markdown</span>
+                    <X className="w-4 h-4" />
+                    <span>Close</span>
                   </button>
                 </div>
               </div>
@@ -1672,15 +1722,20 @@ export default function AIStudioPage() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => {
-                    if (abortControllerRef.current) abortControllerRef.current.abort();
-                    setIsGenerating(false);
-                    setPreviewDraft(null);
-                  }}
-                  className="text-zinc-500 hover:text-rose-600 dark:hover:text-rose-400 gap-1.5"
+                  onClick={handleClosePreviewModal}
+                  className="text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 gap-1.5"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Discard Draft</span>
+                  {savedSuccess ? (
+                    <>
+                      <X className="w-3.5 h-3.5" />
+                      <span>Close Preview</span>
+                    </>
+                  ) : (
+                    <>
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Discard Draft</span>
+                    </>
+                  )}
                 </Button>
 
                 <div className="flex items-center gap-3">
@@ -1713,6 +1768,14 @@ export default function AIStudioPage() {
                           Review card dispatched to Telegram Bot for 1-click review
                         </span>
                       </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={handleClosePreviewModal}
+                        className="text-xs font-semibold"
+                      >
+                        Done
+                      </Button>
                       {completedArticle && (
                         <Link href={`/admin/articles/${completedArticle.id}/edit`}>
                           <Button className="bg-emerald-600 hover:bg-emerald-700 text-white gap-2 font-semibold shadow-md">

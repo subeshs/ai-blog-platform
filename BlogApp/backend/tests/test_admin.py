@@ -238,3 +238,45 @@ def test_admin_create_article_with_tag_names_and_image_prompt(admin_client, db_s
     assert "Computing" in tag_names
 
 
+def test_admin_m2m_service_token_access(client, db_session):
+    """Test that an M2M Service JWT with role='service' can access admin stats and articles."""
+    import jwt
+    from datetime import datetime, timezone, timedelta
+    from app.config import settings
+
+    m2m_token = jwt.encode(
+        {
+            "sub": "service:blog-ai",
+            "iss": "blog-ai-service",
+            "aud": "blog-core-backend",
+            "role": "service",
+            "scopes": ["articles:read", "articles:write", "categories:read"],
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=15),
+            "iat": datetime.now(timezone.utc),
+        },
+        settings.SECRET_KEY,
+        algorithm="HS256",
+    )
+
+    headers = {"Authorization": f"Bearer {m2m_token}"}
+    res = client.get("/api/admin/stats", headers=headers)
+    assert res.status_code == 200
+    assert "total_articles" in res.json()
+
+    # Test creating article with M2M service token
+    payload = {
+        "title": "M2M Generated Article",
+        "content_markdown": "Autonomous content synthesized by BlogAI-Service",
+        "status": "AI_DRAFT",
+    }
+    create_res = client.post("/api/admin/articles", json=payload, headers=headers)
+    assert create_res.status_code == 201
+    assert create_res.json()["title"] == "M2M Generated Article"
+    assert create_res.json()["status"] == "AI_DRAFT"
+
+    # Test least privilege: M2M service token cannot access user accounts
+    users_res = client.get("/api/admin/users", headers=headers)
+    assert users_res.status_code == 403
+    assert "lacks required scope 'users:read'" in users_res.json()["detail"]
+
+

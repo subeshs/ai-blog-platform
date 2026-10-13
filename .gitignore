@@ -3,6 +3,7 @@
 # Environment & Secrets
 .env
 .env.*
+!.env*.example
 .env.local
 *.pem
 *.key
@@ -19,6 +20,8 @@ scan_results.json
 
 # Databases & Caches
 *.db
+*.db-shm
+*.db-wal
 *.sqlite
 *.sqlite3
 __pycache__/

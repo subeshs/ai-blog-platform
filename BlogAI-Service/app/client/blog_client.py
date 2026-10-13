@@ -1,22 +1,56 @@
+import uuid
+from datetime import datetime, timezone, timedelta
 import logging
 from typing import List, Dict, Any, Optional
 import httpx
+import jwt
 from app.config import settings
 
 logger = logging.getLogger("blog_ai_service.blog_client")
 
 
 class BlogClient:
-    """Asynchronous HTTP client for interacting with BlogApp's REST API."""
+    """Asynchronous HTTP client for interacting with BlogApp's REST API using scoped M2M JWT tokens."""
 
     def __init__(self, base_url: Optional[str] = None):
         self.base_url = (base_url or settings.BLOG_API_URL).rstrip("/")
         self.admin_email = settings.BLOG_ADMIN_EMAIL
         self.admin_password = settings.BLOG_ADMIN_PASSWORD
         self._token: Optional[str] = None
+        self._token_expires_at: Optional[datetime] = None
+
+    def get_m2m_token(self) -> str:
+        """
+        Mint or return an active Machine-to-Machine (M2M) JWT bearer token.
+        Rotates automatically when within 60 seconds of expiration (15-min lifespan).
+        """
+        now = datetime.now(timezone.utc)
+        if (
+            self._token
+            and self._token_expires_at
+            and now < (self._token_expires_at - timedelta(seconds=60))
+        ):
+            return self._token
+
+        # Mint new scoped M2M token
+        expires_at = now + timedelta(minutes=15)
+        payload = {
+            "sub": "service:blog-ai",
+            "iss": "blog-ai-service",
+            "aud": "blog-core-backend",
+            "role": "service",
+            "scopes": ["articles:read", "articles:write", "categories:read"],
+            "jti": uuid.uuid4().hex,
+            "iat": int(now.timestamp()),
+            "exp": int(expires_at.timestamp()),
+        }
+        self._token = jwt.encode(payload, settings.effective_jwt_secret, algorithm="HS256")
+        self._token_expires_at = expires_at
+        logger.debug("Minted fresh M2M service JWT token (expires in 15m)")
+        return self._token
 
     async def authenticate(self) -> str:
-        """Authenticate as admin against BlogApp and return JWT access token."""
+        """Fallback interactive authentication using credentials."""
         url = f"{self.base_url}/auth/login"
         payload = {
             "email": self.admin_email,
@@ -28,18 +62,18 @@ class BlogClient:
                 res.raise_for_status()
                 data = res.json()
                 self._token = data.get("access_token")
+                self._token_expires_at = datetime.now(timezone.utc) + timedelta(days=7)
                 logger.info("Successfully authenticated with BlogApp as %s", self.admin_email)
                 return self._token
             except Exception as exc:
-                logger.error("Failed to authenticate with BlogApp: %s", exc)
-                raise RuntimeError(f"BlogApp authentication failed: {exc}") from exc
+                logger.warning("Fallback credential login failed (%s); using M2M token", exc)
+                return self.get_m2m_token()
 
     async def _get_auth_headers(self) -> Dict[str, str]:
         """Ensure token exists and return Authorization headers."""
-        if not self._token:
-            await self.authenticate()
+        token = self.get_m2m_token()
         return {
-            "Authorization": f"Bearer {self._token}",
+            "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
         }
 

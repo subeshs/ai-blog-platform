@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "sqlite:///./agent.db"
     CACHE_TTL_HOURS: int = 24
 
+    # JWT & M2M Service Security
+    ENVIRONMENT: str = "development"
+    JWT_SECRET_KEY: str = "development-secret-key-change-in-production-123456"
+    SECRET_KEY: str = ""
+
     # Telegram Bot Configuration (Editorial review & 1-click publishing)
     TELEGRAM_BOT_TOKEN: str = ""
     TELEGRAM_CHAT_ID: str = ""
@@ -42,6 +47,20 @@ class Settings(BaseSettings):
         if not self.CORS_ORIGINS:
             return ["*"]
         return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
+
+    @property
+    def effective_jwt_secret(self) -> str:
+        return self.SECRET_KEY or self.JWT_SECRET_KEY
+
+    def validate_security(self):
+        """Prevent deployment vulnerabilities by enforcing non-default secrets in production."""
+        if self.ENVIRONMENT.lower() == "production":
+            secret = self.effective_jwt_secret
+            if not secret or "development" in secret.lower() or "change-in-production" in secret.lower():
+                raise RuntimeError(
+                    "CRITICAL SECURITY CONFIGURATION ERROR: Default development JWT secret key detected in production mode. "
+                    "Set a secure JWT_SECRET_KEY or SECRET_KEY in your environment."
+                )
 
     def reload_env(self):
         """Re-read .env into settings attributes without restarting process."""

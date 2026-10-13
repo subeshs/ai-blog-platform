@@ -23,7 +23,7 @@ from app.services.article_service import (
     calculate_reading_time,
     generate_excerpt,
 )
-from app.routers.auth import get_current_admin
+from app.routers.auth import get_current_admin, require_scope
 
 router = APIRouter(
     prefix="/admin",
@@ -62,7 +62,11 @@ def get_admin_stats(db: Session = Depends(get_db)):
 # -------------------------------------------------------------
 # Admin Users Endpoints
 # -------------------------------------------------------------
-@router.get("/users", response_model=List[UserResponse])
+@router.get(
+    "/users",
+    response_model=List[UserResponse],
+    dependencies=[Depends(require_scope("users:read"))],
+)
 def admin_get_users(db: Session = Depends(get_db)):
     """List all registered editorial users and administrators."""
     users = db.query(User).order_by(User.id.asc()).all()

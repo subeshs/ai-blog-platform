@@ -110,7 +110,9 @@ export default function AdminLayout({
     const connectWs = () => {
       if (!isComponentMounted) return;
       try {
-        const wsUrl = AI_SERVICE_URL.replace(/^http/, 'ws') + '/ws/notifications';
+        const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
+        const wsBase = AI_SERVICE_URL.replace(/^http/, 'ws') + '/ws/notifications';
+        const wsUrl = token ? `${wsBase}?token=${encodeURIComponent(token)}` : wsBase;
         ws = new WebSocket(wsUrl);
 
         ws.onopen = () => {

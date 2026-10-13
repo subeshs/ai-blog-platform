@@ -9,7 +9,9 @@ logger = logging.getLogger("blog_app.database")
 # Configure SQLite vs PostgreSQL connect args
 connect_args = {}
 db_url = settings.DATABASE_URL
-if db_url.startswith("sqlite"):
+if db_url.startswith("postgresql://"):
+    db_url = db_url.replace("postgresql://", "postgresql+psycopg2://", 1)
+elif db_url.startswith("sqlite"):
     connect_args = {"check_same_thread": False}
     # If it's a relative path, resolve it relative to the backend directory
     if db_url.startswith("sqlite:///./") or db_url == "sqlite:///blog.db":

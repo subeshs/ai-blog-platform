@@ -7,12 +7,17 @@ import base64
 import urllib.parse
 from typing import Optional
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Depends
 from pydantic import BaseModel, Field
+from app.auth import get_current_auth
 
 logger = logging.getLogger("blog_ai_service.image_router")
 
-router = APIRouter(prefix="/api", tags=["image"])
+router = APIRouter(
+    prefix="/api",
+    tags=["image"],
+    dependencies=[Depends(get_current_auth)],
+)
 
 UPLOADS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "uploads"))
 HERO_IMAGES_DIR = os.path.join(UPLOADS_DIR, "hero_images")

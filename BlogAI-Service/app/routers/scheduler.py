@@ -4,8 +4,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.scheduler.manager import scheduler_manager
+from app.auth import get_current_auth
 
-router = APIRouter(prefix="/api/scheduler", tags=["scheduler"])
+router = APIRouter(
+    prefix="/api/scheduler",
+    tags=["scheduler"],
+    dependencies=[Depends(get_current_auth)],
+)
 
 
 class ToggleRequest(BaseModel):

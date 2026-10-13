@@ -68,8 +68,9 @@ BlogApp/
 Open a PowerShell terminal in the repository root:
 
 ```powershell
-# Navigate to backend
-cd d:\project\BlogApp\backend
+# Navigate to backend from the repository root
+cd BlogApp\backend
+# (or full path: cd d:\project\Blog\BlogApp\backend)
 
 # Activate virtual environment (already created)
 .\.venv\Scripts\Activate.ps1
@@ -81,7 +82,7 @@ pip install -r requirements.txt
 python app\seed.py
 
 # Start the FastAPI backend server
-uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 - **Backend API:** [http://127.0.0.1:8000](http://127.0.0.1:8000)
@@ -95,8 +96,9 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 Open a **second** PowerShell terminal:
 
 ```powershell
-# Navigate to frontend
-cd d:\project\BlogApp\frontend
+# Navigate to frontend from the repository root
+cd BlogApp\frontend
+# (or full path: cd d:\project\Blog\BlogApp\frontend)
 
 # (Optional) Install dependencies if needed
 npm install
@@ -182,8 +184,11 @@ The admin suite is **guarded with JWT authentication**. Visiting `/admin` while 
 The test suite runs against an isolated in-memory SQLite database and executes in **~2.5 seconds**:
 
 ```powershell
-cd d:\project\BlogApp\backend
-.\.venv\Scripts\pytest tests -v
+# Navigate to backend from the repository root
+cd BlogApp\backend
+# (or full path: cd d:\project\Blog\BlogApp\backend)
+
+.\.venv\Scripts\python -m pytest tests -v
 ```
 
 ### Test Results (15/15 Passing):

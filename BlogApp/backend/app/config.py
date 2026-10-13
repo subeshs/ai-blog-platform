@@ -30,6 +30,15 @@ class Settings(BaseSettings):
             return v
         raise ValueError(v)
 
+    def validate_security(self):
+        """Prevent deployment vulnerabilities by enforcing non-default secrets in production."""
+        if self.ENVIRONMENT.lower() == "production":
+            if not self.SECRET_KEY or "development" in self.SECRET_KEY.lower() or "change-in-production" in self.SECRET_KEY.lower():
+                raise RuntimeError(
+                    "CRITICAL SECURITY CONFIGURATION ERROR: Default development SECRET_KEY detected in production mode. "
+                    "Set a secure SECRET_KEY in your environment."
+                )
+
     model_config = SettingsConfigDict(
         env_file=(".env", ".env.local", "../.env", "../.env.local"),
         env_file_encoding="utf-8",

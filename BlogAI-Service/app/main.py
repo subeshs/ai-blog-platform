@@ -19,6 +19,8 @@ logger = logging.getLogger("blog_ai_service.main")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Validate critical security configuration (e.g. no default secrets in production)
+    settings.validate_security()
     logger.info("Initializing BlogAI-Service database...")
     init_db()
     logger.info("Initializing in-process autonomous scheduler...")
@@ -63,13 +65,24 @@ app.include_router(agent_router)
 app.include_router(scheduler_router)
 app.include_router(image_router)
 
-from fastapi import WebSocket, WebSocketDisconnect
+from typing import Optional
+from fastapi import WebSocket, WebSocketDisconnect, Query, status
 from app.services.websocket_manager import websocket_manager
+from app.auth import verify_ws_token
 
 
 @app.websocket("/ws/notifications")
-async def websocket_notifications_endpoint(websocket: WebSocket):
-    """In-process real-time notification stream for BlogApp admin interfaces."""
+async def websocket_notifications_endpoint(
+    websocket: WebSocket,
+    token: Optional[str] = Query(None),
+):
+    """In-process real-time notification stream for authenticated BlogApp admin interfaces."""
+    claims = verify_ws_token(token)
+    if not claims:
+        logger.warning("Rejected unauthenticated WebSocket connection attempt on /ws/notifications")
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
     await websocket_manager.connect(websocket)
     try:
         await websocket.send_text('{"type": "connected", "message": "Notification stream active"}')

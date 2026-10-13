@@ -13,10 +13,15 @@ from app.services.feed_service import feed_service
 from app.services.scoring_service import scoring_service
 from app.services.synthesis_service import synthesis_service
 from app.client.blog_client import blog_client
+from app.auth import get_current_auth
 
 logger = logging.getLogger("blog_ai_service.agent_router")
 
-router = APIRouter(prefix="/api", tags=["agent"])
+router = APIRouter(
+    prefix="/api",
+    tags=["agent"],
+    dependencies=[Depends(get_current_auth)],
+)
 
 
 class TopicResponse(BaseModel):
